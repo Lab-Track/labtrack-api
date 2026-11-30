@@ -5,9 +5,12 @@ import com.labtrack.labtrack.dto.LoanRequestDTO;
 import com.labtrack.labtrack.dto.LoanResponseDTO;
 import com.labtrack.labtrack.dto.LoanReturnRequestDTO;
 import com.labtrack.labtrack.dto.LoanSummaryDTO;
+import com.labtrack.labtrack.dto.LoanUpdateRequestDTO;
 import com.labtrack.labtrack.exception.EquipmentNotAvailableException;
 import com.labtrack.labtrack.exception.EquipmentNotFoundException;
 import com.labtrack.labtrack.exception.LoanNotAllowedException;
+import com.labtrack.labtrack.exception.LoanNotFoundException;
+import com.labtrack.labtrack.exception.LoanUpdateNotAllowedException;
 import com.labtrack.labtrack.exception.ProfessorNotFoundException;
 import com.labtrack.labtrack.model.Equipment;
 import com.labtrack.labtrack.model.EquipmentStatus;
@@ -376,6 +379,7 @@ class LoanServiceTest {
         lenient().when(technicianRepository.findByLogin("tecnico.teste")).thenReturn(Optional.of(technician));
         lenient().when(loanItemRepository.save(any(LoanItem.class))).thenAnswer(inv -> inv.getArgument(0));
         lenient().when(loanReturnRepository.save(any(LoanReturn.class))).thenAnswer(inv -> inv.getArgument(0));
+        lenient().when(loanRepository.save(any(Loan.class))).thenAnswer(inv -> inv.getArgument(0));
         return loan;
     }
 
@@ -477,5 +481,75 @@ class LoanServiceTest {
                         () -> loanService.registerReturn(100L, returnRequest(1), "tecnico.teste"))
                 .isInstanceOf(com.labtrack.labtrack.exception.LoanReturnNotAllowedException.class);
         verify(loanReturnRepository, never()).save(any());
+    }
+
+    // --- edição de empréstimo em andamento (tela 17) ---
+
+    private LoanUpdateRequestDTO updateRequest(Long professorId, LocalDateTime expectedReturnDate, String notes) {
+        return LoanUpdateRequestDTO.builder()
+                .professorId(professorId)
+                .expectedReturnDate(expectedReturnDate)
+                .notes(notes)
+                .build();
+    }
+
+    @Test
+    void updateLoanExtendsDueDateChangesProfessorAndSetsNotes() {
+        Loan loan = loanWithLoanedItems(1);
+        Professor newProfessor = new Professor();
+        newProfessor.setId(20L);
+        newProfessor.setName("Profa. Ana");
+        when(professorRepository.findById(20L)).thenReturn(Optional.of(newProfessor));
+        LocalDateTime newDueDate = LocalDateTime.now().plusDays(10);
+
+        var response = loanService.updateLoan(100L, updateRequest(20L, newDueDate, "Prorrogado a pedido"));
+
+        assertThat(loan.getResponsibleProfessor()).isEqualTo(newProfessor);
+        assertThat(loan.getExtendedDate()).isEqualTo(newDueDate);
+        assertThat(loan.getNotes()).isEqualTo("Prorrogado a pedido");
+        assertThat(response.getProfessorId()).isEqualTo(20L);
+        assertThat(response.getProfessorName()).isEqualTo("Profa. Ana");
+        assertThat(response.getExpectedReturnDate()).isEqualTo(newDueDate);
+        assertThat(response.getNotes()).isEqualTo("Prorrogado a pedido");
+    }
+
+    @Test
+    void updateLoanDoesNotChangeOriginalExpectedReturnDate() {
+        Loan loan = loanWithLoanedItems(1);
+        LocalDateTime originalDueDate = loan.getExpectedReturnDate();
+        when(professorRepository.findById(10L)).thenReturn(Optional.of(professor));
+
+        loanService.updateLoan(100L, updateRequest(10L, LocalDateTime.now().plusDays(5), null));
+
+        assertThat(loan.getExpectedReturnDate()).isEqualTo(originalDueDate);
+    }
+
+    @Test
+    void updateOfUnknownLoanIsRejected() {
+        when(loanRepository.findByIdForUpdate(999L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> loanService.updateLoan(999L, updateRequest(10L, LocalDateTime.now().plusDays(5), null)))
+                .isInstanceOf(LoanNotFoundException.class);
+    }
+
+    @Test
+    void updateWithUnknownProfessorIsRejected() {
+        loanWithLoanedItems(1);
+        when(professorRepository.findById(999L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(
+                () -> loanService.updateLoan(100L, updateRequest(999L, LocalDateTime.now().plusDays(5), null)))
+                .isInstanceOf(ProfessorNotFoundException.class);
+    }
+
+    @Test
+    void updateOfAlreadyReturnedLoanIsRejected() {
+        Loan loan = loanWithLoanedItems(1);
+        loan.setLoanStatus("returned");
+
+        assertThatThrownBy(
+                () -> loanService.updateLoan(100L, updateRequest(10L, LocalDateTime.now().plusDays(5), null)))
+                .isInstanceOf(LoanUpdateNotAllowedException.class);
+        verify(loanRepository, never()).save(loan);
     }
 }
