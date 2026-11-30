@@ -46,4 +46,7 @@ public class Loan {
 
     @Column(name = "loan_status", nullable = false)
     private String loanStatus;
+
+    @Column(name = "notes")
+    private String notes;
 }
