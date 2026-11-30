@@ -372,16 +372,19 @@ public class LoanService {
 
         return LoanSummaryDTO.builder()
                 .loanId(loan.getId())
+                .equipmentId(equipment != null ? equipment.getId() : null)
                 .equipmentName(equipment != null ? equipment.getName() : null)
                 .quantity(activeItems.size())
                 .studentName(loan.getStudent().getName())
                 .studentRegistrationNumber(loan.getStudent().getRegistrationNumber())
+                .professorId(loan.getResponsibleProfessor().getId())
                 .professorName(loan.getResponsibleProfessor().getName())
                 .technicianName(loan.getTechnician().getName())
                 .checkoutDate(loan.getCheckoutDate())
                 .expectedReturnDate(loan.getExtendedDate() != null
                         ? loan.getExtendedDate() : loan.getExpectedReturnDate())
                 .loanStatus(loan.getLoanStatus())
+                .notes(loan.getNotes())
                 .build();
     }
 

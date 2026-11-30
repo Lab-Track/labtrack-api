@@ -305,10 +305,12 @@ class LoanServiceTest {
         assertThat(result).hasSize(1);
         LoanSummaryDTO summary = result.get(0);
         assertThat(summary.getLoanId()).isEqualTo(200L);
+        assertThat(summary.getEquipmentId()).isEqualTo(1L);
         assertThat(summary.getEquipmentName()).isEqualTo("Osciloscópio");
         assertThat(summary.getQuantity()).isEqualTo(1);
         assertThat(summary.getStudentName()).isEqualTo("Ana Souza");
         assertThat(summary.getStudentRegistrationNumber()).isEqualTo("2021001");
+        assertThat(summary.getProfessorId()).isEqualTo(10L);
         assertThat(summary.getProfessorName()).isEqualTo("Carlos Lima");
         assertThat(summary.getTechnicianName()).isEqualTo("Técnico");
         assertThat(summary.getLoanStatus()).isEqualTo("in_progress");
@@ -335,6 +337,7 @@ class LoanServiceTest {
         List<LoanSummaryDTO> result = loanService.findAllActiveLoans();
 
         assertThat(result).hasSize(1);
+        assertThat(result.get(0).getEquipmentId()).isNull();
         assertThat(result.get(0).getEquipmentName()).isNull();
         assertThat(result.get(0).getQuantity()).isZero();
     }
