@@ -28,6 +28,10 @@ public interface LoanRepository extends JpaRepository<Loan, Long> {
     @Query("SELECT l FROM Loan l WHERE l.loanStatus <> 'returned' ORDER BY l.checkoutDate DESC")
     List<Loan> findAllActiveOrderByCheckoutDateDesc();
 
+    // Usado na listagem de alunos para mostrar o professor do empréstimo mais recente (ativo ou já
+    // devolvido) de cada aluno — o aluno em si não tem um professor "fixo" associado.
+    Optional<Loan> findTopByStudentOrderByCheckoutDateDesc(Student student);
+
     // RN05: atrasado = status 'late' já gravado OU prazo (prorrogado, se houver) vencido e ainda aberto.
     // A segunda condição torna a regra independente de o job de atraso já ter rodado.
     @Query("SELECT COUNT(l) > 0 FROM Loan l WHERE l.student = :student AND (l.loanStatus = 'late' OR " +
