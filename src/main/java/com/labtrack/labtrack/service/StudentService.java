@@ -4,6 +4,7 @@ import com.labtrack.labtrack.dto.ActiveLoanDTO;
 import com.labtrack.labtrack.dto.ActiveLoanItemDTO;
 import com.labtrack.labtrack.dto.StudentCreateRequest;
 import com.labtrack.labtrack.dto.StudentResponse;
+import com.labtrack.labtrack.dto.StudentSummaryDTO;
 import com.labtrack.labtrack.exception.DuplicateRegistrationNumberException;
 import com.labtrack.labtrack.exception.StudentNotFoundException;
 import com.labtrack.labtrack.model.Loan;
@@ -13,6 +14,8 @@ import com.labtrack.labtrack.repository.LoanRepository;
 import com.labtrack.labtrack.repository.StudentRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -42,6 +45,13 @@ public class StudentService {
         return activeLoans.stream()
                 .map(this::convertToDTO)
                 .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public Page<StudentSummaryDTO> findAll(String search, Pageable pageable) {
+        log.info("Listando alunos - search={}", search);
+
+        return studentRepository.search(search, pageable).map(this::mapToSummaryDTO);
     }
 
     @Transactional(readOnly = true)
@@ -133,6 +143,25 @@ public class StudentService {
 
     private boolean isBlank(String value) {
         return value == null || value.isBlank();
+    }
+
+    private StudentSummaryDTO mapToSummaryDTO(Student student) {
+        String professorName = loanRepository.findTopByStudentOrderByCheckoutDateDesc(student)
+                .map(loan -> loan.getResponsibleProfessor().getName())
+                .orElse(null);
+        boolean overdue = loanRepository.hasOverdueLoan(student, LocalDateTime.now());
+
+        return StudentSummaryDTO.builder()
+                .id(student.getId())
+                .name(student.getName())
+                .registrationNumber(student.getRegistrationNumber())
+                .email(student.getEmail())
+                .phone(student.getPhone())
+                .reliabilityRate(student.getReliabilityRate())
+                .professorName(professorName)
+                .overdue(overdue)
+                .registrationDate(student.getRegistrationDate())
+                .build();
     }
 
     private StudentResponse convertToStudentResponse(Student student) {
