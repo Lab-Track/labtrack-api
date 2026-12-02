@@ -3,11 +3,14 @@ package com.labtrack.labtrack.service;
 import com.labtrack.labtrack.dto.ActiveLoanDTO;
 import com.labtrack.labtrack.dto.ActiveLoanItemDTO;
 import com.labtrack.labtrack.dto.StudentCreateRequest;
+import com.labtrack.labtrack.dto.StudentLoanHistoryDTO;
 import com.labtrack.labtrack.dto.StudentResponse;
 import com.labtrack.labtrack.exception.DuplicateRegistrationNumberException;
 import com.labtrack.labtrack.exception.StudentNotFoundException;
 import com.labtrack.labtrack.model.*;
+import com.labtrack.labtrack.repository.LoanItemRepository;
 import com.labtrack.labtrack.repository.LoanRepository;
+import com.labtrack.labtrack.repository.LoanReturnRepository;
 import com.labtrack.labtrack.repository.StudentRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -15,6 +18,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -39,6 +43,12 @@ class StudentServiceTest {
 
     @Mock
     private LoanRepository loanRepository;
+
+    @Mock
+    private LoanItemRepository loanItemRepository;
+
+    @Mock
+    private LoanReturnRepository loanReturnRepository;
 
     @InjectMocks
     private StudentService studentService;
@@ -278,5 +288,78 @@ class StudentServiceTest {
         StudentSummaryDTO summary = result.getContent().get(0);
         assertThat(summary.getProfessorName()).isNull();
         assertThat(summary.isOverdue()).isFalse();
+    }
+
+    @Test
+    void shouldReturnCheckoutAndReturnEvents_WhenBuildingLoanHistory() {
+        // Arrange
+        Loan returnedLoan = new Loan();
+        returnedLoan.setId(2L);
+        returnedLoan.setStudent(student);
+        returnedLoan.setResponsibleProfessor(professor);
+        returnedLoan.setLoanStatus("returned");
+
+        LoanItem returnedItem = new LoanItem();
+        returnedItem.setId(2L);
+        returnedItem.setLoan(returnedLoan);
+        returnedItem.setEquipment(equipment);
+        returnedItem.setItemStatus("returned");
+
+        LoanReturn loanReturn = new LoanReturn();
+        loanReturn.setId(1L);
+        loanReturn.setLoanItem(returnedItem);
+        loanReturn.setReturnDate(LocalDateTime.now().minusDays(1));
+        loanReturn.setReturnCondition("Com avarias leves");
+        loanReturn.setReturnPhoto("devolucao.jpg");
+        loanReturn.setVerificationStatus("Funcionando normalmente");
+
+        Pageable pageable = PageRequest.of(0, 10);
+
+        when(studentRepository.findByRegistrationNumber(registration))
+                .thenReturn(Optional.of(student));
+        when(loanItemRepository.findByStudentRegistrationNumber(registration))
+                .thenReturn(List.of(loanItem));
+        when(loanReturnRepository.findByStudentRegistrationNumber(registration))
+                .thenReturn(List.of(loanReturn));
+
+        // Act
+        Page<StudentLoanHistoryDTO> result =
+                studentService.findLoanHistoryByRegistration(registration, pageable);
+
+        // Assert
+        assertThat(result.getContent()).hasSize(2);
+
+        StudentLoanHistoryDTO checkoutEvent = result.getContent().stream()
+                .filter(event -> "RETIRADA".equals(event.getEventType()))
+                .findFirst()
+                .orElseThrow();
+        assertThat(checkoutEvent.getLoanId()).isEqualTo(1L);
+        assertThat(checkoutEvent.getEquipmentName()).isEqualTo("Multímetro Digital");
+        assertThat(checkoutEvent.getProfessorName()).isEqualTo("Marcos Andrade");
+        assertThat(checkoutEvent.getReturnCondition()).isNull();
+
+        StudentLoanHistoryDTO returnEvent = result.getContent().stream()
+                .filter(event -> "DEVOLUCAO".equals(event.getEventType()))
+                .findFirst()
+                .orElseThrow();
+        assertThat(returnEvent.getLoanId()).isEqualTo(2L);
+        assertThat(returnEvent.getReturnCondition()).isEqualTo("Com avarias leves");
+
+        verify(studentRepository).findByRegistrationNumber(registration);
+    }
+
+    @Test
+    void shouldThrowStudentNotFoundException_WhenBuildingLoanHistoryForUnknownRegistration() {
+        // Arrange
+        Pageable pageable = PageRequest.of(0, 10);
+        when(studentRepository.findByRegistrationNumber(registration))
+                .thenReturn(Optional.empty());
+
+        // Act & Assert
+        assertThatThrownBy(() -> studentService.findLoanHistoryByRegistration(registration, pageable))
+                .isInstanceOf(StudentNotFoundException.class)
+                .hasMessageContaining(registration);
+
+        verify(loanItemRepository, never()).findByStudentRegistrationNumber(any());
     }
 }

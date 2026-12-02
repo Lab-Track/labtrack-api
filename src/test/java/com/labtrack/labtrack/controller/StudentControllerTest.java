@@ -2,6 +2,7 @@ package com.labtrack.labtrack.controller;
 
 import com.labtrack.labtrack.dto.ActiveLoanDTO;
 import com.labtrack.labtrack.dto.ActiveLoanItemDTO;
+import com.labtrack.labtrack.dto.StudentLoanHistoryDTO;
 import com.labtrack.labtrack.dto.StudentResponse;
 import com.labtrack.labtrack.dto.StudentSummaryDTO;
 import com.labtrack.labtrack.exception.StudentNotFoundException;
@@ -58,6 +59,48 @@ class StudentControllerTest {
         assertThat(response.getBody()).isNotNull();
         assertThat(response.getBody().getContent()).hasSize(1);
         assertThat(response.getBody().getContent().get(0).getRegistrationNumber()).isEqualTo("2021001");
+    }
+
+    @Test
+    void shouldReturn200WithPage_WhenGettingLoanHistory() {
+        // Arrange
+        String registration = "2021001";
+        StudentLoanHistoryDTO event = StudentLoanHistoryDTO.builder()
+                .loanId(1L)
+                .eventType("RETIRADA")
+                .eventDate(LocalDateTime.now())
+                .equipmentId(1L)
+                .equipmentName("Multímetro Digital")
+                .professorName("Prof. Marcos Andrade")
+                .quantity(1)
+                .build();
+        Page<StudentLoanHistoryDTO> page = new PageImpl<>(List.of(event));
+
+        when(studentService.findLoanHistoryByRegistration(eq(registration), any(PageRequest.class)))
+                .thenReturn(page);
+
+        // Act
+        ResponseEntity<Page<StudentLoanHistoryDTO>> response =
+                studentController.getLoanHistory(registration, 0, 10);
+
+        // Assert
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody()).isNotNull();
+        assertThat(response.getBody().getContent()).hasSize(1);
+        assertThat(response.getBody().getContent().get(0).getEventType()).isEqualTo("RETIRADA");
+    }
+
+    @Test
+    void shouldThrowStudentNotFoundException_WhenGetLoanHistoryFindsNoStudent() {
+        // Arrange
+        String registration = "9999999";
+        when(studentService.findLoanHistoryByRegistration(eq(registration), any(PageRequest.class)))
+                .thenThrow(new StudentNotFoundException(registration));
+
+        // Act & Assert
+        assertThatThrownBy(() -> studentController.getLoanHistory(registration, 0, 10))
+                .isInstanceOf(StudentNotFoundException.class)
+                .hasMessageContaining(registration);
     }
 
     @Test

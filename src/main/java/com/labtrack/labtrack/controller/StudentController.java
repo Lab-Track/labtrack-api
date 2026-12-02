@@ -2,6 +2,7 @@ package com.labtrack.labtrack.controller;
 
 import com.labtrack.labtrack.dto.ActiveLoanDTO;
 import com.labtrack.labtrack.dto.StudentCreateRequest;
+import com.labtrack.labtrack.dto.StudentLoanHistoryDTO;
 import com.labtrack.labtrack.dto.StudentResponse;
 import com.labtrack.labtrack.dto.StudentSummaryDTO;
 import com.labtrack.labtrack.service.StudentService;
@@ -64,6 +65,38 @@ public class StudentController {
 
         Pageable pageable = PageRequest.of(page, size);
         return ResponseEntity.ok(studentService.findAll(search, pageable));
+    }
+
+    @Operation(
+            summary = "Histórico completo de empréstimos do aluno (tela 12 / Perfil do aluno)",
+            description = "Lista todos os eventos de empréstimo (retiradas e devoluções) do aluno, " +
+                    "ativos e já devolvidos, paginado, mais recentes primeiro."
+    )
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Histórico retornado com sucesso"),
+            @ApiResponse(responseCode = "404", description = "Aluno não encontrado para a matrícula informada"),
+            @ApiResponse(responseCode = "401", description = "Não autorizado - Token JWT inválido ou ausente")
+    })
+    @GetMapping("/{registration}/loans")
+    public ResponseEntity<Page<StudentLoanHistoryDTO>> getLoanHistory(
+            @PathVariable
+            @NotBlank(message = "Registration number cannot be empty")
+            @Parameter(description = "Matrícula do aluno", example = "2021001")
+            String registration,
+            @RequestParam(defaultValue = "0")
+            @Min(value = 0, message = "Número da página não pode ser negativo")
+            @Parameter(description = "Número da página (0-based)", example = "0")
+            int page,
+            @RequestParam(defaultValue = "10")
+            @Min(value = 1, message = "Tamanho da página deve ser maior ou igual a 1")
+            @Max(value = 100, message = "Tamanho da página não pode ser maior que 100")
+            @Parameter(description = "Tamanho da página", example = "10")
+            int size) {
+
+        log.info("Requisição GET /api/students/{}/loans - page={}, size={}", registration, page, size);
+
+        Pageable pageable = PageRequest.of(page, size);
+        return ResponseEntity.ok(studentService.findLoanHistoryByRegistration(registration, pageable));
     }
 
     @Operation(
