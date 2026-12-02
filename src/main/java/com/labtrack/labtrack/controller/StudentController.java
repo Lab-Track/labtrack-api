@@ -2,6 +2,7 @@ package com.labtrack.labtrack.controller;
 
 import com.labtrack.labtrack.dto.ActiveLoanDTO;
 import com.labtrack.labtrack.dto.StudentCreateRequest;
+import com.labtrack.labtrack.dto.StudentLoanHistoryDTO;
 import com.labtrack.labtrack.dto.StudentResponse;
 import com.labtrack.labtrack.service.StudentService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -10,16 +11,23 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 
 @Slf4j
+@Validated
 @RestController
 @RequestMapping("/api/students")
 @RequiredArgsConstructor
@@ -27,6 +35,38 @@ import java.util.List;
 public class StudentController {
 
     private final StudentService studentService;
+
+    @Operation(
+            summary = "Histórico completo de empréstimos do aluno (tela 12 / Perfil do aluno)",
+            description = "Lista todos os eventos de empréstimo (retiradas e devoluções) do aluno, " +
+                    "ativos e já devolvidos, paginado, mais recentes primeiro."
+    )
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Histórico retornado com sucesso"),
+            @ApiResponse(responseCode = "404", description = "Aluno não encontrado para a matrícula informada"),
+            @ApiResponse(responseCode = "401", description = "Não autorizado - Token JWT inválido ou ausente")
+    })
+    @GetMapping("/{registration}/loans")
+    public ResponseEntity<Page<StudentLoanHistoryDTO>> getLoanHistory(
+            @PathVariable
+            @NotBlank(message = "Registration number cannot be empty")
+            @Parameter(description = "Matrícula do aluno", example = "2021001")
+            String registration,
+            @RequestParam(defaultValue = "0")
+            @Min(value = 0, message = "Número da página não pode ser negativo")
+            @Parameter(description = "Número da página (0-based)", example = "0")
+            int page,
+            @RequestParam(defaultValue = "10")
+            @Min(value = 1, message = "Tamanho da página deve ser maior ou igual a 1")
+            @Max(value = 100, message = "Tamanho da página não pode ser maior que 100")
+            @Parameter(description = "Tamanho da página", example = "10")
+            int size) {
+
+        log.info("Requisição GET /api/students/{}/loans - page={}, size={}", registration, page, size);
+
+        Pageable pageable = PageRequest.of(page, size);
+        return ResponseEntity.ok(studentService.findLoanHistoryByRegistration(registration, pageable));
+    }
 
     @Operation(
             summary = "Get student's active loans (RF06)",
