@@ -5,6 +5,8 @@ import com.labtrack.labtrack.dto.LoanResponseDTO;
 import com.labtrack.labtrack.dto.LoanReturnRequestDTO;
 import com.labtrack.labtrack.dto.LoanReturnResponseDTO;
 import com.labtrack.labtrack.dto.LoanSummaryDTO;
+import com.labtrack.labtrack.dto.LoanUpdateRequestDTO;
+import com.labtrack.labtrack.dto.LoanUpdateResponseDTO;
 import com.labtrack.labtrack.service.LoanService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -106,6 +108,33 @@ public class LoanController {
         log.info("Requisição PATCH /api/loans/{}/return - quantidade={}", id, request.getQuantity());
 
         LoanReturnResponseDTO response = loanService.registerReturn(id, request, principal.getName());
+
+        return ResponseEntity.ok(response);
+    }
+
+    @Operation(
+            summary = "Editar empréstimo em andamento (tela 17)",
+            description = "Prorroga a previsão de devolução, troca o professor responsável e atualiza as " +
+                    "observações de um empréstimo ainda não totalmente devolvido. Não altera equipamento, " +
+                    "aluno ou quantidade."
+    )
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Empréstimo atualizado com sucesso"),
+            @ApiResponse(responseCode = "400", description = "Dados obrigatórios ausentes ou inválidos"),
+            @ApiResponse(responseCode = "401", description = "Não autorizado - Token JWT inválido ou ausente"),
+            @ApiResponse(responseCode = "404", description = "Empréstimo ou professor não encontrado"),
+            @ApiResponse(responseCode = "409", description = "Empréstimo já devolvido")
+    })
+    @PatchMapping("/{id}")
+    public ResponseEntity<LoanUpdateResponseDTO> updateLoan(
+            @PathVariable
+            @Parameter(description = "ID do empréstimo", example = "1")
+            Long id,
+            @Valid @RequestBody LoanUpdateRequestDTO request) {
+
+        log.info("Requisição PATCH /api/loans/{} - professorId={}", id, request.getProfessorId());
+
+        LoanUpdateResponseDTO response = loanService.updateLoan(id, request);
 
         return ResponseEntity.ok(response);
     }

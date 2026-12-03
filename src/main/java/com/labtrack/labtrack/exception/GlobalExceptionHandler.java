@@ -287,6 +287,20 @@ public class GlobalExceptionHandler{
         return ResponseEntity.status(HttpStatus.CONFLICT).body(error);
     }
 
+    @ExceptionHandler(LoanUpdateNotAllowedException.class)
+    public ResponseEntity<ErrorResponse> handleLoanUpdateNotAllowedException(LoanUpdateNotAllowedException ex) {
+        log.warn("Atualização de empréstimo não permitida: {}", ex.getMessage());
+
+        ErrorResponse error = ErrorResponse.builder()
+                .timestamp(LocalDateTime.now())
+                .status(HttpStatus.CONFLICT.value())
+                .error("Atualização não permitida")
+                .message(ex.getMessage())
+                .build();
+
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(error);
+    }
+
     private ResponseEntity<ErrorResponse> notFoundResponse(String errorLabel, String message) {
         log.warn("{}: {}", errorLabel, message);
 

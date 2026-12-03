@@ -7,11 +7,14 @@ import com.labtrack.labtrack.dto.LoanResponseDTO;
 import com.labtrack.labtrack.dto.LoanReturnRequestDTO;
 import com.labtrack.labtrack.dto.LoanReturnResponseDTO;
 import com.labtrack.labtrack.dto.LoanSummaryDTO;
+import com.labtrack.labtrack.dto.LoanUpdateRequestDTO;
+import com.labtrack.labtrack.dto.LoanUpdateResponseDTO;
 import com.labtrack.labtrack.exception.EquipmentNotAvailableException;
 import com.labtrack.labtrack.exception.EquipmentNotFoundException;
 import com.labtrack.labtrack.exception.LoanNotAllowedException;
 import com.labtrack.labtrack.exception.LoanNotFoundException;
 import com.labtrack.labtrack.exception.LoanReturnNotAllowedException;
+import com.labtrack.labtrack.exception.LoanUpdateNotAllowedException;
 import com.labtrack.labtrack.exception.ProfessorNotFoundException;
 import com.labtrack.labtrack.model.Equipment;
 import com.labtrack.labtrack.model.EquipmentStatus;
@@ -51,6 +54,7 @@ public class LoanService {
     static final String LOAN_STATUS_IN_PROGRESS = "in_progress";
     static final String LOAN_STATUS_PARTIAL = "partial";
     static final String LOAN_STATUS_RETURNED = "returned";
+    static final String LOAN_STATUS_LATE = "late";
     static final String ITEM_STATUS_LOANED = "loaned";
     static final String ITEM_STATUS_RETURNED = "returned";
     static final int DEFAULT_LOAN_DAYS = 7;
@@ -244,6 +248,55 @@ public class LoanService {
                 .build();
     }
 
+    /**
+     * Edita um empréstimo em andamento (tela 17): prorroga a previsão de devolução (gravada em
+     * extended_date, sem sobrescrever a data original do empréstimo), troca o professor
+     * responsável e atualiza as observações. Não mexe em equipamento, aluno ou quantidade, e não
+     * é permitido depois que o empréstimo já foi totalmente devolvido.
+     */
+    @Transactional
+    public LoanUpdateResponseDTO updateLoan(Long loanId, LoanUpdateRequestDTO request) {
+        log.info("Editando empréstimo {}: professor={}", loanId, request.getProfessorId());
+
+        Loan loan = loanRepository.findByIdForUpdate(loanId)
+                .orElseThrow(() -> new LoanNotFoundException(loanId));
+
+        if (LOAN_STATUS_RETURNED.equals(loan.getLoanStatus())) {
+            throw new LoanUpdateNotAllowedException(
+                    "Empréstimo " + loanId + " já foi devolvido e não pode mais ser editado");
+        }
+
+        Professor professor = professorRepository.findById(request.getProfessorId())
+                .orElseThrow(() -> new ProfessorNotFoundException(request.getProfessorId()));
+
+        loan.setResponsibleProfessor(professor);
+        loan.setExtendedDate(request.getExpectedReturnDate());
+        loan.setNotes(request.getNotes());
+
+        // A prorrogação sempre grava uma previsão futura (@Future no DTO), então um empréstimo que
+        // estava 'late' deixa de estar atrasado; sem isso o status 'late' persistido pelo job
+        // (LoanOverdueScheduler) nunca seria revertido e a tela continuaria mostrando "Atrasado".
+        if (LOAN_STATUS_LATE.equals(loan.getLoanStatus())) {
+            boolean hasReturnedItems =
+                    loanItemRepository.existsByLoanIdAndItemStatus(loanId, ITEM_STATUS_RETURNED);
+            loan.setLoanStatus(hasReturnedItems ? LOAN_STATUS_PARTIAL : LOAN_STATUS_IN_PROGRESS);
+        }
+
+        Loan saved = loanRepository.save(loan);
+
+        log.info("Empréstimo {} atualizado: professor={}, previsão de devolução={}",
+                loanId, professor.getId(), request.getExpectedReturnDate());
+
+        return LoanUpdateResponseDTO.builder()
+                .loanId(saved.getId())
+                .professorId(professor.getId())
+                .professorName(professor.getName())
+                .expectedReturnDate(saved.getExtendedDate())
+                .notes(saved.getNotes())
+                .loanStatus(saved.getLoanStatus())
+                .build();
+    }
+
     // Espelho de markAsLoanedIfNoUnitsLeft: o equipamento é EMPRESTADO só enquanto não resta nenhuma
     // unidade livre. Depois de uma devolução (mesmo parcial) que libera unidades, volta a DISPONIVEL,
     // senão a RN01 bloquearia o empréstimo das unidades livres até a última voltar.
@@ -330,16 +383,19 @@ public class LoanService {
 
         return LoanSummaryDTO.builder()
                 .loanId(loan.getId())
+                .equipmentId(equipment != null ? equipment.getId() : null)
                 .equipmentName(equipment != null ? equipment.getName() : null)
                 .quantity(activeItems.size())
                 .studentName(loan.getStudent().getName())
                 .studentRegistrationNumber(loan.getStudent().getRegistrationNumber())
+                .professorId(loan.getResponsibleProfessor().getId())
                 .professorName(loan.getResponsibleProfessor().getName())
                 .technicianName(loan.getTechnician().getName())
                 .checkoutDate(loan.getCheckoutDate())
                 .expectedReturnDate(loan.getExtendedDate() != null
                         ? loan.getExtendedDate() : loan.getExpectedReturnDate())
                 .loanStatus(loan.getLoanStatus())
+                .notes(loan.getNotes())
                 .build();
     }
 
