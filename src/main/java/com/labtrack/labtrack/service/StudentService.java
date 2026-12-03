@@ -4,15 +4,21 @@ import com.labtrack.labtrack.dto.ActiveLoanDTO;
 import com.labtrack.labtrack.dto.ActiveLoanItemDTO;
 import com.labtrack.labtrack.dto.StudentCreateRequest;
 import com.labtrack.labtrack.dto.StudentResponse;
+import com.labtrack.labtrack.dto.StudentSummaryDTO;
 import com.labtrack.labtrack.exception.DuplicateRegistrationNumberException;
+import com.labtrack.labtrack.exception.StudentDeletionNotAllowedException;
 import com.labtrack.labtrack.exception.StudentNotFoundException;
 import com.labtrack.labtrack.model.Loan;
 import com.labtrack.labtrack.model.LoanItem;
 import com.labtrack.labtrack.model.Student;
+import com.labtrack.labtrack.repository.LoanItemRepository;
 import com.labtrack.labtrack.repository.LoanRepository;
+import com.labtrack.labtrack.repository.LoanReturnRepository;
 import com.labtrack.labtrack.repository.StudentRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -27,6 +33,8 @@ public class StudentService {
 
     private final StudentRepository studentRepository;
     private final LoanRepository loanRepository;
+    private final LoanItemRepository loanItemRepository;
+    private final LoanReturnRepository loanReturnRepository;
 
     @Transactional(readOnly = true)
     public List<ActiveLoanDTO> findActiveLoansByRegistration(String registration) {
@@ -42,6 +50,13 @@ public class StudentService {
         return activeLoans.stream()
                 .map(this::convertToDTO)
                 .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public Page<StudentSummaryDTO> findAll(String search, Pageable pageable) {
+        log.info("Listando alunos - search={}", search);
+
+        return studentRepository.search(search, pageable).map(this::mapToSummaryDTO);
     }
 
     @Transactional(readOnly = true)
@@ -76,6 +91,31 @@ public class StudentService {
         log.info("Aluno cadastrado com id: {}", saved.getId());
 
         return convertToStudentResponse(saved);
+    }
+
+    /**
+     * Exclui um aluno (RF18). Bloqueia se houver empréstimo ativo (não devolvido); empréstimos já
+     * concluídos não impedem a exclusão, mas são apagados em cascata (loan_return → loan_item →
+     * loan) já que loan.student_id é obrigatório e não há como manter o histórico sem o aluno.
+     */
+    @Transactional
+    public void deleteStudent(Long studentId) {
+        log.info("Excluindo aluno id: {}", studentId);
+
+        Student student = studentRepository.findById(studentId)
+                .orElseThrow(() -> new StudentNotFoundException(studentId));
+
+        if (!loanRepository.findActiveLoansByStudent(student).isEmpty()) {
+            throw new StudentDeletionNotAllowedException(
+                    "Aluno com empréstimo em andamento não pode ser excluído");
+        }
+
+        loanReturnRepository.deleteByStudentId(studentId);
+        loanItemRepository.deleteByStudentId(studentId);
+        loanRepository.deleteByStudentId(studentId);
+        studentRepository.delete(student);
+
+        log.info("Aluno excluído com ID: {}", studentId);
     }
 
     /**
@@ -133,6 +173,25 @@ public class StudentService {
 
     private boolean isBlank(String value) {
         return value == null || value.isBlank();
+    }
+
+    private StudentSummaryDTO mapToSummaryDTO(Student student) {
+        String professorName = loanRepository.findTopByStudentOrderByCheckoutDateDesc(student)
+                .map(loan -> loan.getResponsibleProfessor().getName())
+                .orElse(null);
+        boolean overdue = loanRepository.hasOverdueLoan(student, LocalDateTime.now());
+
+        return StudentSummaryDTO.builder()
+                .id(student.getId())
+                .name(student.getName())
+                .registrationNumber(student.getRegistrationNumber())
+                .email(student.getEmail())
+                .phone(student.getPhone())
+                .reliabilityRate(student.getReliabilityRate())
+                .professorName(professorName)
+                .overdue(overdue)
+                .registrationDate(student.getRegistrationDate())
+                .build();
     }
 
     private StudentResponse convertToStudentResponse(Student student) {
