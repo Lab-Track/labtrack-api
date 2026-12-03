@@ -56,6 +56,7 @@ public class LoanService {
     static final String LOAN_STATUS_IN_PROGRESS = "in_progress";
     static final String LOAN_STATUS_PARTIAL = "partial";
     static final String LOAN_STATUS_RETURNED = "returned";
+    static final String LOAN_STATUS_LATE = "late";
     static final String ITEM_STATUS_LOANED = "loaned";
     static final String ITEM_STATUS_RETURNED = "returned";
     static final int DEFAULT_LOAN_DAYS = 7;
@@ -295,6 +296,16 @@ public class LoanService {
         loan.setResponsibleProfessor(professor);
         loan.setExtendedDate(request.getExpectedReturnDate());
         loan.setNotes(request.getNotes());
+
+        // A prorrogação sempre grava uma previsão futura (@Future no DTO), então um empréstimo que
+        // estava 'late' deixa de estar atrasado; sem isso o status 'late' persistido pelo job
+        // (LoanOverdueScheduler) nunca seria revertido e a tela continuaria mostrando "Atrasado".
+        if (LOAN_STATUS_LATE.equals(loan.getLoanStatus())) {
+            boolean hasReturnedItems =
+                    loanItemRepository.existsByLoanIdAndItemStatus(loanId, ITEM_STATUS_RETURNED);
+            loan.setLoanStatus(hasReturnedItems ? LOAN_STATUS_PARTIAL : LOAN_STATUS_IN_PROGRESS);
+        }
+
         Loan saved = loanRepository.save(loan);
 
         log.info("Empréstimo {} atualizado: professor={}, previsão de devolução={}",
