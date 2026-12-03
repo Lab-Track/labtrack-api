@@ -43,4 +43,10 @@ public interface LoanRepository extends JpaRepository<Loan, Long> {
     @Query("UPDATE Loan l SET l.loanStatus = 'late' WHERE l.loanStatus IN ('in_progress', 'partial') " +
             "AND COALESCE(l.extendedDate, l.expectedReturnDate) < :now")
     int markOverdueLoans(@Param("now") LocalDateTime now);
+
+    // Exclusão de aluno (RF18): só chamado depois de confirmar que não há empréstimo ativo
+    // (ver StudentService.deleteStudent), então só apaga empréstimos já devolvidos.
+    @Modifying
+    @Query("DELETE FROM Loan l WHERE l.student.id = :studentId")
+    void deleteByStudentId(@Param("studentId") Long studentId);
 }

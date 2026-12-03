@@ -7,6 +7,7 @@ import com.labtrack.labtrack.dto.StudentLoanHistoryDTO;
 import com.labtrack.labtrack.dto.StudentResponse;
 import com.labtrack.labtrack.dto.StudentSummaryDTO;
 import com.labtrack.labtrack.exception.DuplicateRegistrationNumberException;
+import com.labtrack.labtrack.exception.StudentDeletionNotAllowedException;
 import com.labtrack.labtrack.exception.StudentNotFoundException;
 import com.labtrack.labtrack.model.Equipment;
 import com.labtrack.labtrack.model.Loan;
@@ -128,6 +129,31 @@ public class StudentService {
         log.info("Aluno cadastrado com id: {}", saved.getId());
 
         return convertToStudentResponse(saved);
+    }
+
+    /**
+     * Exclui um aluno (RF18). Bloqueia se houver empréstimo ativo (não devolvido); empréstimos já
+     * concluídos não impedem a exclusão, mas são apagados em cascata (loan_return → loan_item →
+     * loan) já que loan.student_id é obrigatório e não há como manter o histórico sem o aluno.
+     */
+    @Transactional
+    public void deleteStudent(Long studentId) {
+        log.info("Excluindo aluno id: {}", studentId);
+
+        Student student = studentRepository.findById(studentId)
+                .orElseThrow(() -> new StudentNotFoundException(studentId));
+
+        if (!loanRepository.findActiveLoansByStudent(student).isEmpty()) {
+            throw new StudentDeletionNotAllowedException(
+                    "Aluno com empréstimo em andamento não pode ser excluído");
+        }
+
+        loanReturnRepository.deleteByStudentId(studentId);
+        loanItemRepository.deleteByStudentId(studentId);
+        loanRepository.deleteByStudentId(studentId);
+        studentRepository.delete(student);
+
+        log.info("Aluno excluído com ID: {}", studentId);
     }
 
     /**
