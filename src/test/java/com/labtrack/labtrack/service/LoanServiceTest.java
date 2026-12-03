@@ -14,19 +14,19 @@ import com.labtrack.labtrack.exception.LoanUpdateNotAllowedException;
 import com.labtrack.labtrack.exception.ProfessorNotFoundException;
 import com.labtrack.labtrack.model.Equipment;
 import com.labtrack.labtrack.model.EquipmentStatus;
+import com.labtrack.labtrack.model.EquipmentUnit;
 import com.labtrack.labtrack.model.Loan;
 import com.labtrack.labtrack.model.LoanItem;
 import com.labtrack.labtrack.model.LoanReturn;
 import com.labtrack.labtrack.model.Professor;
-import com.labtrack.labtrack.model.StatusHistory;
 import com.labtrack.labtrack.model.Student;
 import com.labtrack.labtrack.model.Technician;
 import com.labtrack.labtrack.repository.EquipmentRepository;
+import com.labtrack.labtrack.repository.EquipmentUnitRepository;
 import com.labtrack.labtrack.repository.LoanItemRepository;
 import com.labtrack.labtrack.repository.LoanRepository;
 import com.labtrack.labtrack.repository.LoanReturnRepository;
 import com.labtrack.labtrack.repository.ProfessorRepository;
-import com.labtrack.labtrack.repository.StatusHistoryRepository;
 import com.labtrack.labtrack.repository.TechnicianRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -38,6 +38,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
@@ -45,10 +46,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
-import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -64,11 +65,13 @@ class LoanServiceTest {
     @Mock
     private EquipmentRepository equipmentRepository;
     @Mock
+    private EquipmentUnitRepository equipmentUnitRepository;
+    @Mock
+    private EquipmentService equipmentService;
+    @Mock
     private ProfessorRepository professorRepository;
     @Mock
     private TechnicianRepository technicianRepository;
-    @Mock
-    private StatusHistoryRepository statusHistoryRepository;
     @Mock
     private StudentService studentService;
 
@@ -123,11 +126,26 @@ class LoanServiceTest {
                 .build();
     }
 
+    private List<EquipmentUnit> buildUnits(Equipment ofEquipment, int count, EquipmentStatus status) {
+        List<EquipmentUnit> units = new ArrayList<>();
+        for (int i = 1; i <= count; i++) {
+            EquipmentUnit unit = new EquipmentUnit();
+            unit.setId((long) i);
+            unit.setEquipment(ofEquipment);
+            unit.setUnitNumber(i);
+            unit.setStatus(status);
+            units.add(unit);
+        }
+        return units;
+    }
+
     private void stubHappyPath() {
         when(professorRepository.findById(10L)).thenReturn(Optional.of(professor));
         when(technicianRepository.findByLogin("tecnico.teste")).thenReturn(Optional.of(technician));
         when(equipmentRepository.findAllByIdForUpdate(anyCollection())).thenReturn(List.of(equipment));
-        when(loanItemRepository.countByEquipmentIdAndItemStatus(anyLong(), eq("loaned"))).thenReturn(0L);
+        when(equipmentUnitRepository.findByEquipmentIdAndStatusForUpdate(eq(1L), eq(EquipmentStatus.DISPONIVEL)))
+                .thenReturn(buildUnits(equipment, equipment.getQuantity(), EquipmentStatus.DISPONIVEL));
+        lenient().when(equipmentUnitRepository.save(any(EquipmentUnit.class))).thenAnswer(inv -> inv.getArgument(0));
         when(studentService.findOrCreateByRegistrationNumber(any(), any(), any(), any())).thenReturn(student);
         lenient().when(loanRepository.hasOverdueLoan(eq(student), any(LocalDateTime.class))).thenReturn(false);
         lenient().when(loanRepository.save(any(Loan.class))).thenAnswer(inv -> {
@@ -139,7 +157,7 @@ class LoanServiceTest {
     }
 
     @Test
-    void createsLoanWithOneItemPerEquipmentAndMarksEquipmentAsLoaned() {
+    void createsLoanWithOneItemPerEquipmentAndClaimsAUnit() {
         stubHappyPath();
 
         LoanResponseDTO response = loanService.createLoan(request(item(1L)), "tecnico.teste");
@@ -152,12 +170,12 @@ class LoanServiceTest {
         assertThat(response.getItems().get(0).getItemStatus()).isEqualTo("loaned");
         assertThat(response.getItems().get(0).getCheckoutPhoto()).isEqualTo("uploads/foto-1.jpg");
 
-        assertThat(equipment.getCurrentStatus()).isEqualTo(EquipmentStatus.EMPRESTADO);
-        ArgumentCaptor<StatusHistory> history = ArgumentCaptor.forClass(StatusHistory.class);
-        verify(statusHistoryRepository).save(history.capture());
-        assertThat(history.getValue().getPreviousStatus()).isEqualTo("DISPONIVEL");
-        assertThat(history.getValue().getNewStatus()).isEqualTo("EMPRESTADO");
-        assertThat(history.getValue().getTechnician()).isSameAs(technician);
+        // A unidade reservada vira EMPRESTADO, e o agregado do equipamento é recalculado
+        // (a lógica do recálculo em si é testada em EquipmentServiceTest).
+        ArgumentCaptor<EquipmentUnit> unitCaptor = ArgumentCaptor.forClass(EquipmentUnit.class);
+        verify(equipmentUnitRepository).save(unitCaptor.capture());
+        assertThat(unitCaptor.getValue().getStatus()).isEqualTo(EquipmentStatus.EMPRESTADO);
+        verify(equipmentService).recomputeAggregateStatus(equipment);
     }
 
     @Test
@@ -184,14 +202,15 @@ class LoanServiceTest {
     }
 
     @Test
-    void keepsEquipmentAvailableWhileThereAreFreeUnits() {
+    void claimsOnlyTheRequestedUnits_WhenEquipmentHasMoreFreeUnitsThanRequested() {
         equipment.setQuantity(3);
         stubHappyPath();
 
         loanService.createLoan(request(item(1L)), "tecnico.teste");
 
-        assertThat(equipment.getCurrentStatus()).isEqualTo(EquipmentStatus.DISPONIVEL);
-        verify(statusHistoryRepository, never()).save(any());
+        // Só 1 das 3 unidades livres é reservada; as outras 2 continuam DISPONIVEL pra
+        // outros empréstimos (ver EquipmentServiceTest pro recálculo do agregado).
+        verify(equipmentUnitRepository, times(1)).save(any(EquipmentUnit.class));
     }
 
     @Test
@@ -214,10 +233,13 @@ class LoanServiceTest {
         when(professorRepository.findById(10L)).thenReturn(Optional.of(professor));
         when(technicianRepository.findByLogin("tecnico.teste")).thenReturn(Optional.of(technician));
         when(equipmentRepository.findAllByIdForUpdate(anyCollection())).thenReturn(List.of(equipment));
-        when(loanItemRepository.countByEquipmentIdAndItemStatus(1L, "loaned")).thenReturn(1L);
+        // Só 1 das 2 unidades está livre (a outra está emprestada, por isso não entra na lista).
+        when(equipmentUnitRepository.findByEquipmentIdAndStatusForUpdate(1L, EquipmentStatus.DISPONIVEL))
+                .thenReturn(buildUnits(equipment, 1, EquipmentStatus.DISPONIVEL));
 
         assertThatThrownBy(() -> loanService.createLoan(request(item(1L), item(1L)), "tecnico.teste"))
-                .isInstanceOf(EquipmentNotAvailableException.class);
+                .isInstanceOf(EquipmentNotAvailableException.class)
+                .hasMessageContaining("apenas 1");
 
         verify(loanRepository, never()).save(any());
     }
@@ -252,7 +274,10 @@ class LoanServiceTest {
                 .hasMessageContaining("atraso");
 
         verify(loanRepository, never()).save(any());
-        assertThat(equipment.getCurrentStatus()).isEqualTo(EquipmentStatus.DISPONIVEL);
+        // O bloqueio do aluno acontece depois de reservar as unidades (ver claimUnits), mas
+        // antes de de fato marcá-las como emprestadas — nenhuma unidade deve ser alterada.
+        verify(equipmentUnitRepository, never()).save(any());
+        verify(equipmentService, never()).recomputeAggregateStatus(any());
     }
 
     @Test
@@ -396,52 +421,40 @@ class LoanServiceTest {
     }
 
     @Test
-    void partialReturnMakesFullyLoanedEquipmentAvailableAgainWhileUnitsAreFree() {
-        equipment.setQuantity(3);
-        equipment.setCurrentStatus(EquipmentStatus.EMPRESTADO);
-        loanWithLoanedItems(3);
-        // devolvendo 1 das 3 unidades: restam 2 emprestadas de 3, ou seja, 1 unidade livre
-        when(loanItemRepository.countByEquipmentIdAndItemStatus(1L, "loaned")).thenReturn(2L);
+    void releasesTheReturnedUnitAndRecomputesTheAggregate() {
+        // Arrange: empréstimo de 1 unidade específica, vinculada ao LoanItem (fluxo normal,
+        // pós-V10) — devolver o item deve devolver exatamente essa unidade para DISPONIVEL.
+        equipment.setQuantity(1);
+        Loan loan = loanWithLoanedItems(1);
+        EquipmentUnit unit = buildUnits(equipment, 1, EquipmentStatus.EMPRESTADO).get(0);
+        loan.getLoanItems().get(0).setUnit(unit);
 
         loanService.registerReturn(100L, returnRequest(1), "tecnico.teste");
 
-        assertThat(equipment.getCurrentStatus()).isEqualTo(EquipmentStatus.DISPONIVEL);
-        ArgumentCaptor<StatusHistory> history = ArgumentCaptor.forClass(StatusHistory.class);
-        verify(statusHistoryRepository).save(history.capture());
-        assertThat(history.getValue().getPreviousStatus()).isEqualTo("EMPRESTADO");
-        assertThat(history.getValue().getNewStatus()).isEqualTo("DISPONIVEL");
+        assertThat(unit.getStatus()).isEqualTo(EquipmentStatus.DISPONIVEL);
+        verify(equipmentUnitRepository).save(unit);
+        verify(equipmentService).recomputeAggregateStatus(equipment);
     }
 
     @Test
-    void fullReturnMakesEquipmentAvailableAgain() {
-        equipment.setQuantity(2);
-        equipment.setCurrentStatus(EquipmentStatus.EMPRESTADO);
-        loanWithLoanedItems(2);
-        when(loanItemRepository.countByEquipmentIdAndItemStatus(1L, "loaned")).thenReturn(0L);
-
-        loanService.registerReturn(100L, returnRequest(2), "tecnico.teste");
-
-        assertThat(equipment.getCurrentStatus()).isEqualTo(EquipmentStatus.DISPONIVEL);
-    }
-
-    @Test
-    void returnDoesNotChangeStatusOfEquipmentThatIsNotEmprestado() {
+    void stillRecomputesTheAggregate_ForLoanItemsWithoutAUnit() {
+        // Arrange: LoanItem de um empréstimo anterior à V10 (unidades por equipamento), sem
+        // unidade vinculada — a devolução não tem unidade pra liberar, mas ainda recalcula o
+        // agregado do equipamento (ele pode ter ganhado unidades novas desde então).
         equipment.setQuantity(3);
         equipment.setCurrentStatus(EquipmentStatus.MANUTENCAO);
         loanWithLoanedItems(1);
 
         loanService.registerReturn(100L, returnRequest(1), "tecnico.teste");
 
-        assertThat(equipment.getCurrentStatus()).isEqualTo(EquipmentStatus.MANUTENCAO);
-        verify(statusHistoryRepository, never()).save(any());
+        verify(equipmentUnitRepository, never()).save(any());
+        verify(equipmentService).recomputeAggregateStatus(equipment);
     }
 
     @Test
     void partialReturnLeavesLoanAsPartial() {
         equipment.setQuantity(3);
-        equipment.setCurrentStatus(EquipmentStatus.EMPRESTADO);
         Loan loan = loanWithLoanedItems(3);
-        when(loanItemRepository.countByEquipmentIdAndItemStatus(1L, "loaned")).thenReturn(2L);
 
         var response = loanService.registerReturn(100L, returnRequest(1), "tecnico.teste");
 
@@ -454,15 +467,15 @@ class LoanServiceTest {
     @Test
     void fullReturnLeavesLoanAsReturned() {
         equipment.setQuantity(2);
-        equipment.setCurrentStatus(EquipmentStatus.EMPRESTADO);
         Loan loan = loanWithLoanedItems(2);
-        when(loanItemRepository.countByEquipmentIdAndItemStatus(1L, "loaned")).thenReturn(0L);
 
         var response = loanService.registerReturn(100L, returnRequest(2), "tecnico.teste");
 
         assertThat(loan.getLoanStatus()).isEqualTo("returned");
         assertThat(response.getRemainingQuantity()).isZero();
-        verify(loanReturnRepository, org.mockito.Mockito.times(2)).save(any(LoanReturn.class));
+        verify(loanReturnRepository, times(2)).save(any(LoanReturn.class));
+        // 1 chamada só: as 2 unidades devolvidas são do mesmo equipamento.
+        verify(equipmentService, times(1)).recomputeAggregateStatus(equipment);
     }
 
     @Test

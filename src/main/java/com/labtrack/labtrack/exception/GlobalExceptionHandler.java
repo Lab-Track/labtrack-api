@@ -105,6 +105,11 @@ public class GlobalExceptionHandler{
         return notFoundResponse("Equipamento não encontrado", ex.getMessage());
     }
 
+    @ExceptionHandler(EquipmentUnitNotFoundException.class)
+    public ResponseEntity<ErrorResponse> handleEquipmentUnitNotFoundException(EquipmentUnitNotFoundException ex) {
+        return notFoundResponse("Unidade não encontrada", ex.getMessage());
+    }
+
     @ExceptionHandler(ProjectNotFoundException.class)
     public ResponseEntity<ErrorResponse> handleProjectNotFoundException(ProjectNotFoundException ex) {
         return notFoundResponse("Projeto não encontrado", ex.getMessage());

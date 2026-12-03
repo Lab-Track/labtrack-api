@@ -4,6 +4,7 @@ import com.labtrack.labtrack.dto.EquipmentHistoryDTO;
 import com.labtrack.labtrack.dto.EquipmentRequestDTO;
 import com.labtrack.labtrack.dto.EquipmentResponseDTO;
 import com.labtrack.labtrack.dto.EquipmentStatusUpdateRequestDTO;
+import com.labtrack.labtrack.dto.EquipmentUnitDTO;
 import com.labtrack.labtrack.dto.PhotoUploadResponseDTO;
 import com.labtrack.labtrack.model.EquipmentStatus;
 import com.labtrack.labtrack.service.EquipmentService;
@@ -210,6 +211,44 @@ class EquipmentControllerTest {
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);
         assertThat(response.getBody()).isNull();
         verify(equipmentService).deleteEquipment(1L);
+    }
+
+    @Test
+    void shouldReturn200WithUnitsList_WhenGettingUnits() {
+        // Arrange
+        List<EquipmentUnitDTO> units = List.of(
+                EquipmentUnitDTO.builder().id(1L).unitNumber(1).status(EquipmentStatus.DISPONIVEL).build(),
+                EquipmentUnitDTO.builder().id(2L).unitNumber(2).status(EquipmentStatus.MANUTENCAO).build());
+        when(equipmentService.listUnits(1L)).thenReturn(units);
+
+        // Act
+        ResponseEntity<List<EquipmentUnitDTO>> response = equipmentController.getUnits(1L);
+
+        // Assert
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody()).isSameAs(units);
+    }
+
+    @Test
+    void shouldReturn200WithUpdatedUnit_WhenUnitStatusIsUpdated() {
+        // Arrange
+        EquipmentStatusUpdateRequestDTO request = EquipmentStatusUpdateRequestDTO.builder()
+                .status(EquipmentStatus.DANIFICADO)
+                .reason("Ponta quebrada")
+                .build();
+        EquipmentUnitDTO updated = EquipmentUnitDTO.builder()
+                .id(2L).unitNumber(2).status(EquipmentStatus.DANIFICADO).build();
+        Principal principal = () -> "tecnico.teste";
+
+        when(equipmentService.updateUnitStatus(1L, 2L, request, "tecnico.teste")).thenReturn(updated);
+
+        // Act
+        ResponseEntity<EquipmentUnitDTO> response =
+                equipmentController.updateUnitStatus(1L, 2L, request, principal);
+
+        // Assert
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody()).isSameAs(updated);
     }
 
     @Test

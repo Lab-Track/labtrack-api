@@ -18,19 +18,19 @@ import com.labtrack.labtrack.exception.LoanUpdateNotAllowedException;
 import com.labtrack.labtrack.exception.ProfessorNotFoundException;
 import com.labtrack.labtrack.model.Equipment;
 import com.labtrack.labtrack.model.EquipmentStatus;
+import com.labtrack.labtrack.model.EquipmentUnit;
 import com.labtrack.labtrack.model.Loan;
 import com.labtrack.labtrack.model.LoanItem;
 import com.labtrack.labtrack.model.LoanReturn;
 import com.labtrack.labtrack.model.Professor;
-import com.labtrack.labtrack.model.StatusHistory;
 import com.labtrack.labtrack.model.Student;
 import com.labtrack.labtrack.model.Technician;
 import com.labtrack.labtrack.repository.EquipmentRepository;
+import com.labtrack.labtrack.repository.EquipmentUnitRepository;
 import com.labtrack.labtrack.repository.LoanItemRepository;
 import com.labtrack.labtrack.repository.LoanRepository;
 import com.labtrack.labtrack.repository.LoanReturnRepository;
 import com.labtrack.labtrack.repository.ProfessorRepository;
-import com.labtrack.labtrack.repository.StatusHistoryRepository;
 import com.labtrack.labtrack.repository.TechnicianRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -41,8 +41,10 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -64,16 +66,19 @@ public class LoanService {
     private final LoanItemRepository loanItemRepository;
     private final LoanReturnRepository loanReturnRepository;
     private final EquipmentRepository equipmentRepository;
+    private final EquipmentUnitRepository equipmentUnitRepository;
+    private final EquipmentService equipmentService;
     private final ProfessorRepository professorRepository;
     private final TechnicianRepository technicianRepository;
-    private final StatusHistoryRepository statusHistoryRepository;
     private final StudentService studentService;
 
     /**
      * Registra um empréstimo (RF02, RF11, RF12, RF16, RN01, RN04, RN05, RN07) numa única transação:
-     * valida os equipamentos (RN01) antes de tocar no aluno, cadastra/recupera o aluno pela matrícula,
-     * aplica os bloqueios do aluno (RN05, RN07), grava 1 Loan + 1 LoanItem por unidade e marca como
-     * EMPRESTADO o equipamento que ficou sem unidades livres. A RN04 (foto obrigatória) é validada no DTO.
+     * reserva unidades DISPONIVEL específicas por equipamento (RN01) antes de tocar no aluno,
+     * cadastra/recupera o aluno pela matrícula, aplica os bloqueios do aluno (RN05, RN07), grava
+     * 1 Loan + 1 LoanItem por unidade reservada (cada LoanItem fica ligado à sua EquipmentUnit,
+     * que vira EMPRESTADO) e recalcula o status agregado de cada equipamento envolvido. A RN04
+     * (foto obrigatória) é validada no DTO.
      */
     @Transactional
     public LoanResponseDTO createLoan(LoanRequestDTO request, String technicianLogin) {
@@ -95,13 +100,16 @@ public class LoanService {
                 .stream()
                 .collect(Collectors.toMap(Equipment::getId, Function.identity()));
 
-        Map<Long, Long> loanedUnits = new LinkedHashMap<>();
+        // Reserva N unidades DISPONIVEL específicas por equipamento solicitado — cada unidade
+        // reservada aqui vira EMPRESTADO, e só ela (não as demais unidades do mesmo equipamento)
+        // fica indisponível pra outros empréstimos.
+        Map<Long, List<EquipmentUnit>> claimedUnits = new LinkedHashMap<>();
         for (Map.Entry<Long, Long> requested : requestedUnits.entrySet()) {
             Equipment equipment = equipments.get(requested.getKey());
             if (equipment == null) {
                 throw new EquipmentNotFoundException(requested.getKey());
             }
-            loanedUnits.put(equipment.getId(), ensureAvailable(equipment, requested.getValue()));
+            claimedUnits.put(equipment.getId(), claimUnits(equipment, requested.getValue()));
         }
 
         Student student = studentService.findOrCreateByRegistrationNumber(
@@ -122,19 +130,26 @@ public class LoanService {
         loan.setLoanStatus(LOAN_STATUS_IN_PROGRESS);
         Loan savedLoan = loanRepository.save(loan);
 
+        Map<Long, Integer> nextUnitIndex = new LinkedHashMap<>();
         List<LoanItem> items = new ArrayList<>();
         for (LoanItemRequestDTO itemRequest : request.getItems()) {
+            Long equipmentId = itemRequest.getEquipmentId();
+            int index = nextUnitIndex.merge(equipmentId, 1, Integer::sum) - 1;
+            EquipmentUnit unit = claimedUnits.get(equipmentId).get(index);
+            unit.setStatus(EquipmentStatus.EMPRESTADO);
+            equipmentUnitRepository.save(unit);
+
             LoanItem item = new LoanItem();
             item.setLoan(savedLoan);
-            item.setEquipment(equipments.get(itemRequest.getEquipmentId()));
+            item.setEquipment(equipments.get(equipmentId));
+            item.setUnit(unit);
             item.setCheckoutPhoto(itemRequest.getCheckoutPhoto());
             item.setCheckoutCondition(itemRequest.getCheckoutCondition());
             item.setItemStatus(ITEM_STATUS_LOANED);
             items.add(loanItemRepository.save(item));
         }
 
-        requestedUnits.forEach((equipmentId, units) -> markAsLoanedIfNoUnitsLeft(
-                equipments.get(equipmentId), loanedUnits.get(equipmentId) + units, technician, savedLoan));
+        equipments.values().forEach(equipmentService::recomputeAggregateStatus);
 
         log.info("Empréstimo {} registrado para o aluno {}", savedLoan.getId(), student.getId());
 
@@ -173,8 +188,9 @@ public class LoanService {
     /**
      * Registra a devolução de uma ou mais unidades de um empréstimo (RF04). Devolve as unidades
      * mais antigas ainda emprestadas (loan_item com item_status='loaned'), grava 1 LoanReturn por
-     * unidade devolvida, atualiza o status do empréstimo (partial/returned) e libera o equipamento
-     * de volta para DISPONIVEL assim que sobra ao menos uma unidade livre.
+     * unidade devolvida, atualiza o status do empréstimo (partial/returned) e libera cada
+     * EquipmentUnit devolvida de volta para DISPONIVEL, recalculando o status agregado do(s)
+     * equipamento(s) envolvido(s).
      */
     @Transactional
     public LoanReturnResponseDTO registerReturn(
@@ -209,9 +225,19 @@ public class LoanService {
 
         List<LoanItem> itemsToReturn = loanedItems.subList(0, request.getQuantity());
         List<Long> returnedLoanItemIds = new ArrayList<>();
+        Set<Equipment> equipmentsToRecompute = new LinkedHashSet<>();
         for (LoanItem item : itemsToReturn) {
             item.setItemStatus(ITEM_STATUS_RETURNED);
             loanItemRepository.save(item);
+
+            // unit pode ser null pra empréstimos criados antes da V10 (unidades por equipamento);
+            // nesse caso não há unidade pra liberar, só o LoanItem some do histórico de emprestadas.
+            EquipmentUnit unit = item.getUnit();
+            if (unit != null) {
+                unit.setStatus(EquipmentStatus.DISPONIVEL);
+                equipmentUnitRepository.save(unit);
+            }
+            equipmentsToRecompute.add(item.getEquipment());
 
             LoanReturn loanReturn = new LoanReturn();
             loanReturn.setLoanItem(item);
@@ -230,9 +256,7 @@ public class LoanService {
         loan.setLoanStatus(remaining == 0 ? LOAN_STATUS_RETURNED : LOAN_STATUS_PARTIAL);
         loanRepository.save(loan);
 
-        // Empréstimos com vários tipos de equipamento ainda não existem (RF09), então todo
-        // LoanItem de um mesmo Loan compartilha o mesmo equipamento (ver toSummary()).
-        releaseEquipmentIfUnitsFree(itemsToReturn.get(0).getEquipment(), technician, loan);
+        equipmentsToRecompute.forEach(equipmentService::recomputeAggregateStatus);
 
         log.info("Devolução registrada: empréstimo {} agora '{}' ({} unidade(s) ainda emprestada(s))",
                 loanId, loan.getLoanStatus(), remaining);
@@ -286,50 +310,25 @@ public class LoanService {
                 .build();
     }
 
-    // Espelho de markAsLoanedIfNoUnitsLeft: o equipamento é EMPRESTADO só enquanto não resta nenhuma
-    // unidade livre. Depois de uma devolução (mesmo parcial) que libera unidades, volta a DISPONIVEL,
-    // senão a RN01 bloquearia o empréstimo das unidades livres até a última voltar.
-    private void releaseEquipmentIfUnitsFree(Equipment equipment, Technician technician, Loan loan) {
-        if (equipment.getCurrentStatus() != EquipmentStatus.EMPRESTADO) {
-            return;
-        }
-        long loanedUnits = loanItemRepository
-                .countByEquipmentIdAndItemStatus(equipment.getId(), ITEM_STATUS_LOANED);
-        if (loanedUnits >= equipment.getQuantity()) {
-            return;
-        }
-
-        StatusHistory history = new StatusHistory();
-        history.setEquipment(equipment);
-        history.setPreviousStatus(equipment.getCurrentStatus().name());
-        history.setNewStatus(EquipmentStatus.DISPONIVEL.name());
-        history.setChangeDate(LocalDateTime.now());
-        history.setTechnician(technician);
-        history.setReason("Devolução #" + loan.getId());
-        statusHistoryRepository.save(history);
-
-        equipment.setCurrentStatus(EquipmentStatus.DISPONIVEL);
-        equipmentRepository.save(equipment);
-    }
-
-    // RN01: só empresta equipamento DISPONIVEL (EMPRESTADO, MANUTENCAO, DANIFICADO e INATIVO bloqueiam) e
-    // com unidades livres suficientes. Retorna quantas unidades já estão emprestadas.
-    private long ensureAvailable(Equipment equipment, long requestedUnits) {
+    // RN01: só empresta equipamento com pelo menos 1 unidade DISPONIVEL, e reserva (trava) as N
+    // unidades DISPONIVEL de menor unit_number — cada equipamento tem sua própria disponibilidade,
+    // independente do status de outras unidades do mesmo tipo (ex.: 1 de 2 em manutenção não
+    // bloqueia a outra).
+    private List<EquipmentUnit> claimUnits(Equipment equipment, long requestedUnits) {
         if (equipment.getCurrentStatus() != EquipmentStatus.DISPONIVEL) {
             throw new EquipmentNotAvailableException(
                     "Equipamento " + equipment.getId() + " indisponível para empréstimo (status "
                             + equipment.getCurrentStatus() + ")");
         }
 
-        long loaned = loanItemRepository
-                .countByEquipmentIdAndItemStatus(equipment.getId(), ITEM_STATUS_LOANED);
-        long free = equipment.getQuantity() - loaned;
-        if (requestedUnits > free) {
+        List<EquipmentUnit> available = equipmentUnitRepository
+                .findByEquipmentIdAndStatusForUpdate(equipment.getId(), EquipmentStatus.DISPONIVEL);
+        if (requestedUnits > available.size()) {
             throw new EquipmentNotAvailableException(
-                    "Equipamento " + equipment.getId() + " tem apenas " + Math.max(free, 0)
+                    "Equipamento " + equipment.getId() + " tem apenas " + available.size()
                             + " unidade(s) disponível(is), foram solicitadas " + requestedUnits);
         }
-        return loaned;
+        return available.subList(0, (int) requestedUnits);
     }
 
     private void ensureStudentCanBorrow(Student student, LocalDateTime now) {
@@ -341,25 +340,6 @@ public class LoanService {
             throw new LoanNotAllowedException(
                     "Aluno com confiabilidade abaixo de 50% não pode realizar novo empréstimo");
         }
-    }
-
-    private void markAsLoanedIfNoUnitsLeft(
-            Equipment equipment, long loanedAfter, Technician technician, Loan loan) {
-        if (loanedAfter < equipment.getQuantity()) {
-            return;
-        }
-
-        StatusHistory history = new StatusHistory();
-        history.setEquipment(equipment);
-        history.setPreviousStatus(equipment.getCurrentStatus().name());
-        history.setNewStatus(EquipmentStatus.EMPRESTADO.name());
-        history.setChangeDate(LocalDateTime.now());
-        history.setTechnician(technician);
-        history.setReason("Empréstimo #" + loan.getId());
-        statusHistoryRepository.save(history);
-
-        equipment.setCurrentStatus(EquipmentStatus.EMPRESTADO);
-        equipmentRepository.save(equipment);
     }
 
     // Empréstimos com vários tipos de equipamento ainda não existem (RF09, previsto para um encontro
