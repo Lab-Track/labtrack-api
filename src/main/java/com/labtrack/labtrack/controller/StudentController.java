@@ -131,4 +131,28 @@ public class StudentController {
         log.info("Student registered successfully, id: {}", response.id());
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
     }
+
+    @Operation(
+            summary = "Excluir aluno (RF18)",
+            description = "Exclui permanentemente um aluno sem empréstimo ativo. Empréstimos já " +
+                    "concluídos do aluno são excluídos em cascata junto com o cadastro."
+    )
+    @ApiResponses({
+            @ApiResponse(responseCode = "204", description = "Aluno excluído com sucesso"),
+            @ApiResponse(responseCode = "401", description = "Não autorizado - Token JWT inválido ou ausente"),
+            @ApiResponse(responseCode = "404", description = "Aluno não encontrado"),
+            @ApiResponse(responseCode = "409", description = "Aluno com empréstimo ativo")
+    })
+    @DeleteMapping("/{id}")
+    public ResponseEntity<Void> deleteStudent(
+            @PathVariable
+            @Parameter(description = "ID do aluno", example = "1")
+            Long id) {
+
+        log.info("Requisição DELETE /api/students/{}", id);
+
+        studentService.deleteStudent(id);
+
+        return ResponseEntity.noContent().build();
+    }
 }
