@@ -259,6 +259,12 @@ public class LoanService {
 
         equipmentsToRecompute.forEach(equipmentService::recomputeAggregateStatus);
 
+        // RN07: devolução em atraso reduz a confiabilidade do aluno (a taxa só reflete atrasos já
+        // concluídos; um empréstimo apenas "atrasado" e ainda não devolvido não penaliza por si só).
+        if (overdue) {
+            studentService.applyLateReturnPenalty(loan.getStudent().getId());
+        }
+
         log.info("Devolução registrada: empréstimo {} agora '{}' ({} unidade(s) ainda emprestada(s))",
                 loanId, loan.getLoanStatus(), remaining);
 

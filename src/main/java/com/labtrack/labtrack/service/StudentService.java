@@ -41,6 +41,8 @@ public class StudentService {
 
     private static final String EVENT_TYPE_CHECKOUT = "RETIRADA";
     private static final String EVENT_TYPE_RETURN = "DEVOLUCAO";
+    // Penalidade aplicada a cada devolução feita em atraso; a taxa nunca fica negativa.
+    private static final BigDecimal LATE_RETURN_RELIABILITY_PENALTY = BigDecimal.valueOf(10);
 
     private final StudentRepository studentRepository;
     private final LoanRepository loanRepository;
@@ -184,6 +186,22 @@ public class StudentService {
             studentRepository.save(student);
         }
         return student;
+    }
+
+    /**
+     * Penaliza a confiabilidade do aluno após devolução em atraso (chamado por
+     * LoanService.registerReturn). Desconta um valor fixo por devolução em atraso, nunca abaixo
+     * de zero; devolução em dia não altera a taxa.
+     */
+    @Transactional
+    public void applyLateReturnPenalty(Long studentId) {
+        Student student = studentRepository.findById(studentId)
+                .orElseThrow(() -> new StudentNotFoundException(studentId));
+        BigDecimal penalized = student.getReliabilityRate().subtract(LATE_RETURN_RELIABILITY_PENALTY);
+        student.setReliabilityRate(penalized.max(BigDecimal.ZERO));
+        studentRepository.save(student);
+        log.info("Confiabilidade do aluno {} reduzida para {}% por devolução em atraso",
+                studentId, student.getReliabilityRate());
     }
 
     private boolean completeMissingData(Student student, String email, String phone) {
