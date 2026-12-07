@@ -359,4 +359,89 @@ class LoanControllerIT {
         patchReturn(999999L, returnBody(1, "/uploads/dev.jpg", "Sem avarias"))
                 .andExpect(status().isNotFound());
     }
+
+    // --- edição de empréstimo em andamento (tela 17) ---
+
+    private Map<String, Object> updateBody(Long professorId, LocalDateTime expectedReturnDate, String notes) {
+        Map<String, Object> b = new java.util.HashMap<>();
+        b.put("professorId", professorId);
+        b.put("previsaoDevolucao", expectedReturnDate);
+        b.put("observacoes", notes);
+        return b;
+    }
+
+    private org.springframework.test.web.servlet.ResultActions patchUpdate(Long loanId, Map<String, Object> body)
+            throws Exception {
+        return mockMvc.perform(patch("/api/loans/" + loanId)
+                .header("Authorization", "Bearer " + validToken())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(body)));
+    }
+
+    @Test
+    void updateLoanExtendsDueDateAndChangesProfessor() throws Exception {
+        Student student = newStudent("LOAN-3100001", new BigDecimal("100.00"));
+        Loan loan = newLoan(student, LocalDateTime.now().plusDays(3), "in_progress");
+        Professor newProfessor = new Professor();
+        newProfessor.setName("Profa. Ana");
+        newProfessor.setEmail("ana@labtrack.local");
+        newProfessor = professorRepository.save(newProfessor);
+        LocalDateTime newDueDate = LocalDateTime.now().plusDays(10);
+
+        patchUpdate(loan.getId(), updateBody(newProfessor.getId(), newDueDate, "Prorrogado a pedido"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.professorId").value(newProfessor.getId()))
+                .andExpect(jsonPath("$.notes").value("Prorrogado a pedido"))
+                .andExpect(jsonPath("$.loanStatus").value("in_progress"));
+
+        Loan updated = loanRepository.findById(loan.getId()).orElseThrow();
+        assertThat(updated.getResponsibleProfessor().getId()).isEqualTo(newProfessor.getId());
+        assertThat(updated.getExtendedDate()).isEqualToIgnoringNanos(newDueDate);
+        assertThat(updated.getNotes()).isEqualTo("Prorrogado a pedido");
+    }
+
+    @Test
+    void updateOfReturnedLoanReturnsConflict() throws Exception {
+        Student student = newStudent("LOAN-3100002", new BigDecimal("100.00"));
+        Loan loan = newLoan(student, LocalDateTime.now().minusDays(1), "returned");
+
+        patchUpdate(loan.getId(), updateBody(professor.getId(), LocalDateTime.now().plusDays(5), null))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
+    void updateWithUnknownProfessorReturnsNotFound() throws Exception {
+        Student student = newStudent("LOAN-3100003", new BigDecimal("100.00"));
+        Loan loan = newLoan(student, LocalDateTime.now().plusDays(3), "in_progress");
+
+        patchUpdate(loan.getId(), updateBody(999999L, LocalDateTime.now().plusDays(5), null))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void updateOfUnknownLoanReturnsNotFound() throws Exception {
+        patchUpdate(999999L, updateBody(professor.getId(), LocalDateTime.now().plusDays(5), null))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void updateWithPastDueDateReturnsBadRequest() throws Exception {
+        Student student = newStudent("LOAN-3100004", new BigDecimal("100.00"));
+        Loan loan = newLoan(student, LocalDateTime.now().plusDays(3), "in_progress");
+
+        patchUpdate(loan.getId(), updateBody(professor.getId(), LocalDateTime.now().minusDays(1), null))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void updateWithoutTokenReturnsUnauthorized() throws Exception {
+        Student student = newStudent("LOAN-3100005", new BigDecimal("100.00"));
+        Loan loan = newLoan(student, LocalDateTime.now().plusDays(3), "in_progress");
+
+        mockMvc.perform(patch("/api/loans/" + loan.getId())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(
+                                updateBody(professor.getId(), LocalDateTime.now().plusDays(5), null))))
+                .andExpect(status().isUnauthorized());
+    }
 }
