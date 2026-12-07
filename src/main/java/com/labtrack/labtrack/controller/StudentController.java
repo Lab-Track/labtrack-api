@@ -4,6 +4,7 @@ import com.labtrack.labtrack.dto.ActiveLoanDTO;
 import com.labtrack.labtrack.dto.StudentCreateRequest;
 import com.labtrack.labtrack.dto.StudentLoanHistoryDTO;
 import com.labtrack.labtrack.dto.StudentResponse;
+import com.labtrack.labtrack.dto.StudentSummaryDTO;
 import com.labtrack.labtrack.service.StudentService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -35,6 +36,36 @@ import java.util.List;
 public class StudentController {
 
     private final StudentService studentService;
+
+    @Operation(
+            summary = "Listar alunos (RF18)",
+            description = "Lista os alunos cadastrados de forma paginada, com busca opcional por nome ou " +
+                    "matrícula. Ordenado por data de cadastro decrescente (mais recente primeiro)."
+    )
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Lista de alunos retornada com sucesso"),
+            @ApiResponse(responseCode = "401", description = "Não autorizado - Token JWT inválido ou ausente")
+    })
+    @GetMapping
+    public ResponseEntity<Page<StudentSummaryDTO>> listStudents(
+            @RequestParam(required = false)
+            @Parameter(description = "Busca por nome ou matrícula", example = "joão")
+            String search,
+            @RequestParam(defaultValue = "0")
+            @Min(value = 0, message = "Número da página não pode ser negativo")
+            @Parameter(description = "Número da página (0-based)", example = "0")
+            int page,
+            @RequestParam(defaultValue = "10")
+            @Min(value = 1, message = "Tamanho da página deve ser maior ou igual a 1")
+            @Max(value = 100, message = "Tamanho da página não pode ser maior que 100")
+            @Parameter(description = "Tamanho da página", example = "10")
+            int size) {
+
+        log.info("Requisição GET /api/students - search={}, page={}, size={}", search, page, size);
+
+        Pageable pageable = PageRequest.of(page, size);
+        return ResponseEntity.ok(studentService.findAll(search, pageable));
+    }
 
     @Operation(
             summary = "Histórico completo de empréstimos do aluno (tela 12 / Perfil do aluno)",
@@ -132,5 +163,29 @@ public class StudentController {
 
         log.info("Student registered successfully, id: {}", response.id());
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
+    }
+
+    @Operation(
+            summary = "Excluir aluno (RF18)",
+            description = "Exclui permanentemente um aluno sem empréstimo ativo. Empréstimos já " +
+                    "concluídos do aluno são excluídos em cascata junto com o cadastro."
+    )
+    @ApiResponses({
+            @ApiResponse(responseCode = "204", description = "Aluno excluído com sucesso"),
+            @ApiResponse(responseCode = "401", description = "Não autorizado - Token JWT inválido ou ausente"),
+            @ApiResponse(responseCode = "404", description = "Aluno não encontrado"),
+            @ApiResponse(responseCode = "409", description = "Aluno com empréstimo ativo")
+    })
+    @DeleteMapping("/{id}")
+    public ResponseEntity<Void> deleteStudent(
+            @PathVariable
+            @Parameter(description = "ID do aluno", example = "1")
+            Long id) {
+
+        log.info("Requisição DELETE /api/students/{}", id);
+
+        studentService.deleteStudent(id);
+
+        return ResponseEntity.noContent().build();
     }
 }

@@ -5,7 +5,9 @@ import com.labtrack.labtrack.dto.ActiveLoanItemDTO;
 import com.labtrack.labtrack.dto.StudentCreateRequest;
 import com.labtrack.labtrack.dto.StudentLoanHistoryDTO;
 import com.labtrack.labtrack.dto.StudentResponse;
+import com.labtrack.labtrack.dto.StudentSummaryDTO;
 import com.labtrack.labtrack.exception.DuplicateRegistrationNumberException;
+import com.labtrack.labtrack.exception.StudentDeletionNotAllowedException;
 import com.labtrack.labtrack.exception.StudentNotFoundException;
 import com.labtrack.labtrack.model.Equipment;
 import com.labtrack.labtrack.model.Loan;
@@ -39,6 +41,8 @@ public class StudentService {
 
     private static final String EVENT_TYPE_CHECKOUT = "RETIRADA";
     private static final String EVENT_TYPE_RETURN = "DEVOLUCAO";
+    // Penalidade aplicada a cada devolução feita em atraso; a taxa nunca fica negativa.
+    private static final BigDecimal LATE_RETURN_RELIABILITY_PENALTY = BigDecimal.valueOf(10);
 
     private final StudentRepository studentRepository;
     private final LoanRepository loanRepository;
@@ -59,6 +63,13 @@ public class StudentService {
         return activeLoans.stream()
                 .map(this::convertToDTO)
                 .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public Page<StudentSummaryDTO> findAll(String search, Pageable pageable) {
+        log.info("Listando alunos - search={}", search);
+
+        return studentRepository.search(search, pageable).map(this::mapToSummaryDTO);
     }
 
     @Transactional(readOnly = true)
@@ -123,6 +134,31 @@ public class StudentService {
     }
 
     /**
+     * Exclui um aluno (RF18). Bloqueia se houver empréstimo ativo (não devolvido); empréstimos já
+     * concluídos não impedem a exclusão, mas são apagados em cascata (loan_return → loan_item →
+     * loan) já que loan.student_id é obrigatório e não há como manter o histórico sem o aluno.
+     */
+    @Transactional
+    public void deleteStudent(Long studentId) {
+        log.info("Excluindo aluno id: {}", studentId);
+
+        Student student = studentRepository.findById(studentId)
+                .orElseThrow(() -> new StudentNotFoundException(studentId));
+
+        if (!loanRepository.findActiveLoansByStudent(student).isEmpty()) {
+            throw new StudentDeletionNotAllowedException(
+                    "Aluno com empréstimo em andamento não pode ser excluído");
+        }
+
+        loanReturnRepository.deleteByStudentId(studentId);
+        loanItemRepository.deleteByStudentId(studentId);
+        loanRepository.deleteByStudentId(studentId);
+        studentRepository.delete(student);
+
+        log.info("Aluno excluído com ID: {}", studentId);
+    }
+
+    /**
      * Busca o aluno pela matrícula e o cria na primeira vez (RF12, RF14, RF15, RN06).
      * A matrícula só identifica o aluno no nosso banco; nome, e-mail e telefone vêm do técnico.
      * Aluno já cadastrado não é sobrescrito: só e-mail/telefone que estiverem faltando são completados.
@@ -152,6 +188,22 @@ public class StudentService {
         return student;
     }
 
+    /**
+     * Penaliza a confiabilidade do aluno após devolução em atraso (chamado por
+     * LoanService.registerReturn). Desconta um valor fixo por devolução em atraso, nunca abaixo
+     * de zero; devolução em dia não altera a taxa.
+     */
+    @Transactional
+    public void applyLateReturnPenalty(Long studentId) {
+        Student student = studentRepository.findById(studentId)
+                .orElseThrow(() -> new StudentNotFoundException(studentId));
+        BigDecimal penalized = student.getReliabilityRate().subtract(LATE_RETURN_RELIABILITY_PENALTY);
+        student.setReliabilityRate(penalized.max(BigDecimal.ZERO));
+        studentRepository.save(student);
+        log.info("Confiabilidade do aluno {} reduzida para {}% por devolução em atraso",
+                studentId, student.getReliabilityRate());
+    }
+
     private boolean completeMissingData(Student student, String email, String phone) {
         boolean changed = false;
         if (isBlank(student.getEmail()) && !isBlank(email)) {
@@ -177,6 +229,25 @@ public class StudentService {
 
     private boolean isBlank(String value) {
         return value == null || value.isBlank();
+    }
+
+    private StudentSummaryDTO mapToSummaryDTO(Student student) {
+        String professorName = loanRepository.findTopByStudentOrderByCheckoutDateDesc(student)
+                .map(loan -> loan.getResponsibleProfessor().getName())
+                .orElse(null);
+        boolean overdue = loanRepository.hasOverdueLoan(student, LocalDateTime.now());
+
+        return StudentSummaryDTO.builder()
+                .id(student.getId())
+                .name(student.getName())
+                .registrationNumber(student.getRegistrationNumber())
+                .email(student.getEmail())
+                .phone(student.getPhone())
+                .reliabilityRate(student.getReliabilityRate())
+                .professorName(professorName)
+                .overdue(overdue)
+                .registrationDate(student.getRegistrationDate())
+                .build();
     }
 
     private StudentResponse convertToStudentResponse(Student student) {

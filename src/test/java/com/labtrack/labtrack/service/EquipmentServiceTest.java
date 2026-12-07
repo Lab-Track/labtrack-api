@@ -8,9 +8,11 @@ import com.labtrack.labtrack.exception.EquipmentDeletionNotAllowedException;
 import com.labtrack.labtrack.exception.EquipmentNotFoundException;
 import com.labtrack.labtrack.exception.EquipmentStatusChangeNotAllowedException;
 import com.labtrack.labtrack.exception.EquipmentUpdateNotAllowedException;
+import com.labtrack.labtrack.exception.EquipmentUnitNotFoundException;
 import com.labtrack.labtrack.exception.ProjectNotFoundException;
 import com.labtrack.labtrack.model.*;
 import com.labtrack.labtrack.repository.EquipmentRepository;
+import com.labtrack.labtrack.repository.EquipmentUnitRepository;
 import com.labtrack.labtrack.repository.LoanItemRepository;
 import com.labtrack.labtrack.repository.LoanReturnRepository;
 import com.labtrack.labtrack.repository.ProjectRepository;
@@ -41,6 +43,9 @@ class EquipmentServiceTest {
 
     @Mock
     private EquipmentRepository equipmentRepository;
+
+    @Mock
+    private EquipmentUnitRepository equipmentUnitRepository;
 
     @Mock
     private LoanItemRepository loanItemRepository;
@@ -335,7 +340,7 @@ class EquipmentServiceTest {
             saved.setId(7L);
             return saved;
         });
-        when(loanItemRepository.countByEquipmentIdAndItemStatus(7L, "loaned")).thenReturn(2L);
+        when(equipmentUnitRepository.countByEquipmentIdAndStatus(7L, EquipmentStatus.DISPONIVEL)).thenReturn(1L);
 
         // Act
         EquipmentResponseDTO response = equipmentService.createEquipment(request);
@@ -354,7 +359,7 @@ class EquipmentServiceTest {
 
         when(equipmentRepository.search(EquipmentStatus.DISPONIVEL, "osc", null, PageRequest.of(0, 10)))
                 .thenReturn(page);
-        when(loanItemRepository.countByEquipmentIdAndItemStatus(1L, "loaned")).thenReturn(0L);
+        when(equipmentUnitRepository.countByEquipmentIdAndStatus(1L, EquipmentStatus.DISPONIVEL)).thenReturn(2L);
 
         // Act
         Page<EquipmentResponseDTO> result = equipmentService
@@ -390,7 +395,7 @@ class EquipmentServiceTest {
 
         when(projectRepository.existsById(5L)).thenReturn(true);
         when(equipmentRepository.search(null, null, 5L, PageRequest.of(0, 10))).thenReturn(page);
-        when(loanItemRepository.countByEquipmentIdAndItemStatus(1L, "loaned")).thenReturn(0L);
+        when(equipmentUnitRepository.countByEquipmentIdAndStatus(1L, EquipmentStatus.DISPONIVEL)).thenReturn(2L);
 
         // Act
         Page<EquipmentResponseDTO> result = equipmentService
@@ -419,7 +424,7 @@ class EquipmentServiceTest {
         // Arrange
         equipment.setQuantity(2);
         when(equipmentRepository.findById(1L)).thenReturn(Optional.of(equipment));
-        when(loanItemRepository.countByEquipmentIdAndItemStatus(1L, "loaned")).thenReturn(0L);
+        when(equipmentUnitRepository.countByEquipmentIdAndStatus(1L, EquipmentStatus.DISPONIVEL)).thenReturn(2L);
 
         // Act
         EquipmentResponseDTO response = equipmentService.findById(1L);
@@ -515,10 +520,11 @@ class EquipmentServiceTest {
         Technician technician = new Technician();
         technician.setLogin("tecnico.teste");
         equipment.setQuantity(1);
+        EquipmentUnit unit = buildUnit(equipment, 1, EquipmentStatus.DISPONIVEL);
         EquipmentStatusUpdateRequestDTO request = buildStatusRequest(EquipmentStatus.MANUTENCAO, "Display com defeito");
 
         when(equipmentRepository.findById(1L)).thenReturn(Optional.of(equipment));
-        when(loanItemRepository.existsByEquipmentIdAndItemStatus(1L, "loaned")).thenReturn(false);
+        when(equipmentUnitRepository.findByEquipmentIdOrderByUnitNumber(1L)).thenReturn(List.of(unit));
         when(technicianRepository.findByLogin("tecnico.teste")).thenReturn(Optional.of(technician));
         when(equipmentRepository.save(equipment)).thenReturn(equipment);
 
@@ -527,6 +533,7 @@ class EquipmentServiceTest {
 
         // Assert
         assertThat(response.getCurrentStatus()).isEqualTo(EquipmentStatus.MANUTENCAO);
+        assertThat(unit.getStatus()).isEqualTo(EquipmentStatus.MANUTENCAO);
 
         ArgumentCaptor<StatusHistory> captor = ArgumentCaptor.forClass(StatusHistory.class);
         verify(statusHistoryRepository).save(captor.capture());
@@ -534,16 +541,45 @@ class EquipmentServiceTest {
         assertThat(history.getEquipment()).isSameAs(equipment);
         assertThat(history.getPreviousStatus()).isEqualTo("DISPONIVEL");
         assertThat(history.getNewStatus()).isEqualTo("MANUTENCAO");
-        assertThat(history.getReason()).isEqualTo("Display com defeito");
+        assertThat(history.getReason()).isEqualTo("Unidade #1 — Display com defeito");
         assertThat(history.getTechnician()).isSameAs(technician);
         assertThat(history.getChangeDate()).isNotNull();
+    }
+
+    @Test
+    void shouldChangeOnlyFreeUnits_WhenEquipmentHasSomeUnitsLoaned() {
+        // Arrange: 1 de 2 unidades emprestada; a ação em massa só deve afetar a unidade livre.
+        Technician technician = new Technician();
+        technician.setLogin("tecnico.teste");
+        equipment.setQuantity(2);
+        EquipmentUnit freeUnit = buildUnit(equipment, 1, EquipmentStatus.DISPONIVEL);
+        EquipmentUnit loanedUnit = buildUnit(equipment, 2, EquipmentStatus.EMPRESTADO);
+
+        when(equipmentRepository.findById(1L)).thenReturn(Optional.of(equipment));
+        when(equipmentUnitRepository.findByEquipmentIdOrderByUnitNumber(1L))
+                .thenReturn(List.of(freeUnit, loanedUnit));
+        when(technicianRepository.findByLogin("tecnico.teste")).thenReturn(Optional.of(technician));
+        when(equipmentRepository.save(equipment)).thenReturn(equipment);
+
+        // Act
+        EquipmentResponseDTO response = equipmentService.updateStatus(
+                1L, buildStatusRequest(EquipmentStatus.MANUTENCAO, null), "tecnico.teste");
+
+        // Assert: agregado continua EMPRESTADO (a unidade emprestada tem prioridade sobre MANUTENCAO).
+        assertThat(freeUnit.getStatus()).isEqualTo(EquipmentStatus.MANUTENCAO);
+        assertThat(loanedUnit.getStatus()).isEqualTo(EquipmentStatus.EMPRESTADO);
+        assertThat(response.getCurrentStatus()).isEqualTo(EquipmentStatus.EMPRESTADO);
     }
 
     @Test
     void shouldNotRecordHistory_WhenStatusIsUnchanged() {
         // Arrange
         equipment.setQuantity(1);
+        EquipmentUnit unit = buildUnit(equipment, 1, EquipmentStatus.DISPONIVEL);
         when(equipmentRepository.findById(1L)).thenReturn(Optional.of(equipment));
+        when(equipmentUnitRepository.findByEquipmentIdOrderByUnitNumber(1L)).thenReturn(List.of(unit));
+        when(technicianRepository.findByLogin("tecnico.teste"))
+                .thenReturn(Optional.of(new Technician()));
 
         // Act
         EquipmentResponseDTO response = equipmentService.updateStatus(
@@ -552,6 +588,7 @@ class EquipmentServiceTest {
         // Assert
         assertThat(response.getCurrentStatus()).isEqualTo(EquipmentStatus.DISPONIVEL);
         verify(statusHistoryRepository, never()).save(any(StatusHistory.class));
+        verify(equipmentUnitRepository, never()).save(any(EquipmentUnit.class));
         verify(equipmentRepository, never()).save(any(Equipment.class));
     }
 
@@ -582,9 +619,12 @@ class EquipmentServiceTest {
 
     @Test
     void shouldRejectStatusChange_WhenEquipmentStatusIsEmprestado() {
-        // Arrange
+        // Arrange: única unidade, emprestada — não há unidade livre pra mudar de status.
         equipment.setCurrentStatus(EquipmentStatus.EMPRESTADO);
+        equipment.setQuantity(1);
+        EquipmentUnit unit = buildUnit(equipment, 1, EquipmentStatus.EMPRESTADO);
         when(equipmentRepository.findById(1L)).thenReturn(Optional.of(equipment));
+        when(equipmentUnitRepository.findByEquipmentIdOrderByUnitNumber(1L)).thenReturn(List.of(unit));
 
         // Act & Assert
         assertThatThrownBy(() -> equipmentService.updateStatus(
@@ -595,24 +635,17 @@ class EquipmentServiceTest {
         verify(statusHistoryRepository, never()).save(any(StatusHistory.class));
     }
 
-    @Test
-    void shouldRejectStatusChange_WhenLoanItemIsLoanedEvenIfStatusIsDisponivel() {
-        // Arrange
-        when(equipmentRepository.findById(1L)).thenReturn(Optional.of(equipment));
-        when(loanItemRepository.existsByEquipmentIdAndItemStatus(1L, "loaned")).thenReturn(true);
-
-        // Act & Assert
-        assertThatThrownBy(() -> equipmentService.updateStatus(
-                1L, buildStatusRequest(EquipmentStatus.MANUTENCAO, null), "tecnico.teste"))
-                .isInstanceOf(EquipmentStatusChangeNotAllowedException.class)
-                .hasMessageContaining("empréstimo ativo");
-
-        verify(statusHistoryRepository, never()).save(any(StatusHistory.class));
-        verify(equipmentRepository, never()).save(any(Equipment.class));
-    }
-
     private EquipmentStatusUpdateRequestDTO buildStatusRequest(EquipmentStatus status, String reason) {
         return EquipmentStatusUpdateRequestDTO.builder().status(status).reason(reason).build();
+    }
+
+    private EquipmentUnit buildUnit(Equipment ofEquipment, int unitNumber, EquipmentStatus status) {
+        EquipmentUnit unit = new EquipmentUnit();
+        unit.setId((long) unitNumber);
+        unit.setEquipment(ofEquipment);
+        unit.setUnitNumber(unitNumber);
+        unit.setStatus(status);
+        return unit;
     }
 
     private void verifyNothingDeleted() {
@@ -836,14 +869,19 @@ class EquipmentServiceTest {
         // Arrange
         equipment.setCode("EQP-0001");
         equipment.setCurrentStatus(EquipmentStatus.MANUTENCAO);
-        equipment.setQuantity(1);
+        equipment.setQuantity(3);
+        EquipmentUnit unit = buildUnit(equipment, 1, EquipmentStatus.MANUTENCAO);
         Project project = new Project();
         project.setId(5L);
         project.setName("Sensores IoT");
         project.setProfessor(professor);
         when(equipmentRepository.findById(1L)).thenReturn(Optional.of(equipment));
         when(projectRepository.findById(5L)).thenReturn(Optional.of(project));
-        when(loanItemRepository.countByEquipmentIdAndItemStatus(1L, "loaned")).thenReturn(0L);
+        // Mesma quantidade (3): adjustUnitCount não cria/remove unidade nenhuma, e a única
+        // unidade continua MANUTENCAO — isolando este teste do recálculo do agregado, coberto
+        // em shouldSetAggregateToDisponivel_WhenIncreasingQuantityAddsFreeUnits.
+        when(equipmentUnitRepository.countByEquipmentIdAndStatus(1L, EquipmentStatus.EMPRESTADO)).thenReturn(0L);
+        when(equipmentUnitRepository.findByEquipmentIdOrderByUnitNumber(1L)).thenReturn(List.of(unit));
         when(equipmentRepository.save(any(Equipment.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         // Act
@@ -861,9 +899,12 @@ class EquipmentServiceTest {
     @Test
     void shouldIgnoreStatusInUpdateRequest() {
         // Arrange
+        equipment.setQuantity(1);
+        EquipmentUnit unit = buildUnit(equipment, 1, EquipmentStatus.DISPONIVEL);
         EquipmentRequestDTO request = updateRequest(1, null);
         request.setCurrentStatus(EquipmentStatus.INATIVO);
         when(equipmentRepository.findById(1L)).thenReturn(Optional.of(equipment));
+        when(equipmentUnitRepository.findByEquipmentIdOrderByUnitNumber(1L)).thenReturn(List.of(unit));
         when(equipmentRepository.save(any(Equipment.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         // Act
@@ -877,7 +918,10 @@ class EquipmentServiceTest {
     void shouldRemoveProjectLink_WhenUpdateRequestHasNoProjectId() {
         // Arrange
         equipment.setProject(new Project());
+        equipment.setQuantity(1);
+        EquipmentUnit unit = buildUnit(equipment, 1, EquipmentStatus.DISPONIVEL);
         when(equipmentRepository.findById(1L)).thenReturn(Optional.of(equipment));
+        when(equipmentUnitRepository.findByEquipmentIdOrderByUnitNumber(1L)).thenReturn(List.of(unit));
         when(equipmentRepository.save(any(Equipment.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         // Act
@@ -890,9 +934,12 @@ class EquipmentServiceTest {
     @Test
     void shouldUseDefaultCategory_WhenUpdateRequestCategoryIsBlank() {
         // Arrange
+        equipment.setQuantity(1);
+        EquipmentUnit unit = buildUnit(equipment, 1, EquipmentStatus.DISPONIVEL);
         EquipmentRequestDTO request = updateRequest(1, null);
         request.setCategory("  ");
         when(equipmentRepository.findById(1L)).thenReturn(Optional.of(equipment));
+        when(equipmentUnitRepository.findByEquipmentIdOrderByUnitNumber(1L)).thenReturn(List.of(unit));
         when(equipmentRepository.save(any(Equipment.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         // Act
@@ -904,9 +951,13 @@ class EquipmentServiceTest {
 
     @Test
     void shouldAcceptQuantityEqualToLoanedUnits() {
-        // Arrange
+        // Arrange: quantidade não muda (2 pra 2) — todas emprestadas, nenhuma unidade a ajustar.
+        equipment.setQuantity(2);
         when(equipmentRepository.findById(1L)).thenReturn(Optional.of(equipment));
-        when(loanItemRepository.countByEquipmentIdAndItemStatus(1L, "loaned")).thenReturn(2L);
+        when(equipmentUnitRepository.countByEquipmentIdAndStatus(1L, EquipmentStatus.EMPRESTADO)).thenReturn(2L);
+        when(equipmentUnitRepository.findByEquipmentIdOrderByUnitNumber(1L)).thenReturn(List.of(
+                buildUnit(equipment, 1, EquipmentStatus.EMPRESTADO),
+                buildUnit(equipment, 2, EquipmentStatus.EMPRESTADO)));
         when(equipmentRepository.save(any(Equipment.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         // Act
@@ -920,7 +971,7 @@ class EquipmentServiceTest {
     void shouldRejectUpdate_WhenQuantityIsBelowLoanedUnits() {
         // Arrange
         when(equipmentRepository.findById(1L)).thenReturn(Optional.of(equipment));
-        when(loanItemRepository.countByEquipmentIdAndItemStatus(1L, "loaned")).thenReturn(3L);
+        when(equipmentUnitRepository.countByEquipmentIdAndStatus(1L, EquipmentStatus.EMPRESTADO)).thenReturn(3L);
 
         // Act & Assert
         assertThatThrownBy(() -> equipmentService.updateEquipment(1L, updateRequest(2, null)))
@@ -953,5 +1004,176 @@ class EquipmentServiceTest {
                 .isInstanceOf(ProjectNotFoundException.class);
 
         verify(equipmentRepository, never()).save(any(Equipment.class));
+    }
+
+    @Test
+    void shouldSetAggregateToDisponivel_WhenIncreasingQuantityAddsFreeUnits() {
+        // Arrange: equipamento MANUTENCAO (1 unidade) ganha 2 unidades novas (DISPONIVEL) ao
+        // aumentar qtdTotal de 1 pra 3 — passa a ter unidade livre, então o agregado vira DISPONIVEL.
+        equipment.setCurrentStatus(EquipmentStatus.MANUTENCAO);
+        equipment.setQuantity(1);
+        EquipmentUnit existing = buildUnit(equipment, 1, EquipmentStatus.MANUTENCAO);
+        EquipmentUnit newUnit2 = buildUnit(equipment, 2, EquipmentStatus.DISPONIVEL);
+        EquipmentUnit newUnit3 = buildUnit(equipment, 3, EquipmentStatus.DISPONIVEL);
+
+        when(equipmentRepository.findById(1L)).thenReturn(Optional.of(equipment));
+        when(equipmentUnitRepository.countByEquipmentIdAndStatus(1L, EquipmentStatus.EMPRESTADO)).thenReturn(0L);
+        when(equipmentUnitRepository.findTopByEquipmentIdOrderByUnitNumberDesc(1L))
+                .thenReturn(Optional.of(existing));
+        // Simula o estado real após adjustUnitCount criar as 2 unidades novas.
+        when(equipmentUnitRepository.findByEquipmentIdOrderByUnitNumber(1L))
+                .thenReturn(List.of(existing, newUnit2, newUnit3));
+        when(equipmentRepository.save(any(Equipment.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        // Act
+        EquipmentResponseDTO response = equipmentService.updateEquipment(1L, updateRequest(3, null));
+
+        // Assert
+        assertThat(response.getCurrentStatus()).isEqualTo(EquipmentStatus.DISPONIVEL);
+        verify(equipmentUnitRepository, times(2)).save(any(EquipmentUnit.class));
+    }
+
+    @Test
+    void shouldRemoveDisponivelUnitsFirst_WhenDecreasingQuantity() {
+        // Arrange: 3 unidades (1 MANUTENCAO + 2 DISPONIVEL), reduzindo qtdTotal de 3 pra 2 —
+        // deve remover 1 unidade DISPONIVEL, nunca a MANUTENCAO.
+        equipment.setQuantity(3);
+        EquipmentUnit maintenance = buildUnit(equipment, 1, EquipmentStatus.MANUTENCAO);
+        EquipmentUnit free1 = buildUnit(equipment, 2, EquipmentStatus.DISPONIVEL);
+        EquipmentUnit free2 = buildUnit(equipment, 3, EquipmentStatus.DISPONIVEL);
+
+        when(equipmentRepository.findById(1L)).thenReturn(Optional.of(equipment));
+        when(equipmentUnitRepository.countByEquipmentIdAndStatus(1L, EquipmentStatus.EMPRESTADO)).thenReturn(0L);
+        when(equipmentUnitRepository.findByEquipmentIdAndStatusOrderByUnitNumberDesc(1L, EquipmentStatus.DISPONIVEL))
+                .thenReturn(List.of(free2, free1));
+        when(equipmentUnitRepository.findByEquipmentIdOrderByUnitNumber(1L))
+                .thenReturn(List.of(maintenance, free1));
+        when(equipmentRepository.save(any(Equipment.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        // Act
+        equipmentService.updateEquipment(1L, updateRequest(2, null));
+
+        // Assert
+        verify(equipmentUnitRepository).deleteAll(List.of(free2));
+    }
+
+    @Test
+    void shouldRejectUpdate_WhenNotEnoughRemovableUnitsToDecreaseQuantity() {
+        // Arrange: 2 unidades, ambas emprestadas — não é possível remover nenhuma pra chegar a 1.
+        equipment.setQuantity(2);
+        when(equipmentRepository.findById(1L)).thenReturn(Optional.of(equipment));
+        when(equipmentUnitRepository.countByEquipmentIdAndStatus(1L, EquipmentStatus.EMPRESTADO)).thenReturn(0L);
+        when(equipmentUnitRepository.findByEquipmentIdAndStatusOrderByUnitNumberDesc(any(), any()))
+                .thenReturn(List.of());
+
+        // Act & Assert
+        assertThatThrownBy(() -> equipmentService.updateEquipment(1L, updateRequest(1, null)))
+                .isInstanceOf(EquipmentUpdateNotAllowedException.class);
+
+        verify(equipmentUnitRepository, never()).deleteAll(any());
+    }
+
+    @Test
+    void shouldListUnitsOrderedByUnitNumber() {
+        // Arrange
+        equipment.setQuantity(2);
+        when(equipmentRepository.findById(1L)).thenReturn(Optional.of(equipment));
+        when(equipmentUnitRepository.findByEquipmentIdOrderByUnitNumber(1L)).thenReturn(List.of(
+                buildUnit(equipment, 1, EquipmentStatus.DISPONIVEL),
+                buildUnit(equipment, 2, EquipmentStatus.MANUTENCAO)));
+
+        // Act
+        List<com.labtrack.labtrack.dto.EquipmentUnitDTO> units = equipmentService.listUnits(1L);
+
+        // Assert
+        assertThat(units).hasSize(2);
+        assertThat(units.get(0).getUnitNumber()).isEqualTo(1);
+        assertThat(units.get(0).getStatus()).isEqualTo(EquipmentStatus.DISPONIVEL);
+        assertThat(units.get(1).getUnitNumber()).isEqualTo(2);
+        assertThat(units.get(1).getStatus()).isEqualTo(EquipmentStatus.MANUTENCAO);
+    }
+
+    @Test
+    void shouldThrowEquipmentNotFoundException_WhenListingUnitsOfUnknownEquipment() {
+        // Arrange
+        when(equipmentRepository.findById(999L)).thenReturn(Optional.empty());
+
+        // Act & Assert
+        assertThatThrownBy(() -> equipmentService.listUnits(999L))
+                .isInstanceOf(EquipmentNotFoundException.class);
+    }
+
+    @Test
+    void shouldUpdateOnlyOneUnitStatus_LeavingOtherUnitsUntouched() {
+        // Arrange: 1 de 2 ferros de solda idênticos quebrou — só a unidade 2 deve mudar.
+        Technician technician = new Technician();
+        technician.setLogin("tecnico.teste");
+        EquipmentUnit unit1 = buildUnit(equipment, 1, EquipmentStatus.DISPONIVEL);
+        EquipmentUnit unit2 = buildUnit(equipment, 2, EquipmentStatus.DISPONIVEL);
+
+        when(equipmentRepository.findById(1L)).thenReturn(Optional.of(equipment));
+        when(equipmentUnitRepository.findById(2L)).thenReturn(Optional.of(unit2));
+        when(equipmentUnitRepository.findByEquipmentIdOrderByUnitNumber(1L)).thenReturn(List.of(unit1, unit2));
+        when(technicianRepository.findByLogin("tecnico.teste")).thenReturn(Optional.of(technician));
+
+        // Act
+        com.labtrack.labtrack.dto.EquipmentUnitDTO response = equipmentService.updateUnitStatus(
+                1L, 2L, buildStatusRequest(EquipmentStatus.DANIFICADO, "Ponta quebrada"), "tecnico.teste");
+
+        // Assert
+        assertThat(response.getStatus()).isEqualTo(EquipmentStatus.DANIFICADO);
+        assertThat(unit2.getStatus()).isEqualTo(EquipmentStatus.DANIFICADO);
+        assertThat(unit1.getStatus()).isEqualTo(EquipmentStatus.DISPONIVEL);
+        // A outra unidade segue DISPONIVEL, então o agregado do equipamento continua DISPONIVEL.
+        assertThat(equipment.getCurrentStatus()).isEqualTo(EquipmentStatus.DISPONIVEL);
+
+        ArgumentCaptor<StatusHistory> captor = ArgumentCaptor.forClass(StatusHistory.class);
+        verify(statusHistoryRepository).save(captor.capture());
+        assertThat(captor.getValue().getReason()).isEqualTo("Unidade #2 — Ponta quebrada");
+    }
+
+    @Test
+    void shouldRejectUnitStatusChange_WhenUnitIsCurrentlyLoaned() {
+        // Arrange
+        EquipmentUnit unit = buildUnit(equipment, 1, EquipmentStatus.EMPRESTADO);
+        when(equipmentRepository.findById(1L)).thenReturn(Optional.of(equipment));
+        when(equipmentUnitRepository.findById(1L)).thenReturn(Optional.of(unit));
+
+        // Act & Assert
+        assertThatThrownBy(() -> equipmentService.updateUnitStatus(
+                1L, 1L, buildStatusRequest(EquipmentStatus.MANUTENCAO, null), "tecnico.teste"))
+                .isInstanceOf(EquipmentStatusChangeNotAllowedException.class)
+                .hasMessageContaining("empréstimo ativo");
+
+        verify(statusHistoryRepository, never()).save(any(StatusHistory.class));
+    }
+
+    @Test
+    void shouldRejectUnitStatusChange_WhenNewStatusIsEmprestado() {
+        // Arrange
+        EquipmentUnit unit = buildUnit(equipment, 1, EquipmentStatus.DISPONIVEL);
+        when(equipmentRepository.findById(1L)).thenReturn(Optional.of(equipment));
+        when(equipmentUnitRepository.findById(1L)).thenReturn(Optional.of(unit));
+
+        // Act & Assert
+        assertThatThrownBy(() -> equipmentService.updateUnitStatus(
+                1L, 1L, buildStatusRequest(EquipmentStatus.EMPRESTADO, null), "tecnico.teste"))
+                .isInstanceOf(EquipmentStatusChangeNotAllowedException.class)
+                .hasMessageContaining("EMPRESTADO");
+    }
+
+    @Test
+    void shouldThrowEquipmentUnitNotFoundException_WhenUnitDoesNotBelongToEquipment() {
+        // Arrange: a unidade existe, mas pertence a outro equipamento.
+        Equipment otherEquipment = new Equipment();
+        otherEquipment.setId(2L);
+        EquipmentUnit unit = buildUnit(otherEquipment, 1, EquipmentStatus.DISPONIVEL);
+        when(equipmentRepository.findById(1L)).thenReturn(Optional.of(equipment));
+        when(equipmentUnitRepository.findById(1L)).thenReturn(Optional.of(unit));
+
+        // Act & Assert
+        assertThatThrownBy(() -> equipmentService.updateUnitStatus(
+                1L, 1L, buildStatusRequest(EquipmentStatus.MANUTENCAO, null), "tecnico.teste"))
+                .isInstanceOf(EquipmentUnitNotFoundException.class);
     }
 }

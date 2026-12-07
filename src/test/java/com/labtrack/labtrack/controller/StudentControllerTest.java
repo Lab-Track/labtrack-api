@@ -4,6 +4,7 @@ import com.labtrack.labtrack.dto.ActiveLoanDTO;
 import com.labtrack.labtrack.dto.ActiveLoanItemDTO;
 import com.labtrack.labtrack.dto.StudentLoanHistoryDTO;
 import com.labtrack.labtrack.dto.StudentResponse;
+import com.labtrack.labtrack.dto.StudentSummaryDTO;
 import com.labtrack.labtrack.exception.StudentNotFoundException;
 import com.labtrack.labtrack.service.StudentService;
 import org.junit.jupiter.api.Test;
@@ -34,6 +35,31 @@ class StudentControllerTest {
 
     @InjectMocks
     private StudentController studentController;
+
+    @Test
+    void shouldReturn200WithPage_WhenListingStudents() {
+        // Arrange
+        StudentSummaryDTO summary = StudentSummaryDTO.builder()
+                .id(1L)
+                .name("João Silva")
+                .registrationNumber("2021001")
+                .professorName("Marcos Andrade")
+                .overdue(false)
+                .build();
+        Page<StudentSummaryDTO> page = new PageImpl<>(List.of(summary));
+
+        when(studentService.findAll(eq("joão"), any(PageRequest.class))).thenReturn(page);
+
+        // Act
+        ResponseEntity<Page<StudentSummaryDTO>> response =
+                studentController.listStudents("joão", 0, 10);
+
+        // Assert
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody()).isNotNull();
+        assertThat(response.getBody().getContent()).hasSize(1);
+        assertThat(response.getBody().getContent().get(0).getRegistrationNumber()).isEqualTo("2021001");
+    }
 
     @Test
     void shouldReturn200WithPage_WhenGettingLoanHistory() {

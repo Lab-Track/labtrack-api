@@ -19,8 +19,11 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+
+import com.labtrack.labtrack.dto.StudentSummaryDTO;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -78,7 +81,7 @@ class StudentServiceTest {
 
         professor = new Professor();
         professor.setId(1L);
-        professor.setName("Prof. Marcos Andrade");
+        professor.setName("Marcos Andrade");
         professor.setEmail("marcos.andrade@ifpe.edu.br");
 
         loan = new Loan();
@@ -245,6 +248,49 @@ class StudentServiceTest {
     }
 
     @Test
+    void shouldReturnStudentSummaryWithProfessorAndOverdueFlag_WhenListingStudents() {
+        // Arrange
+        Pageable pageable = PageRequest.of(0, 10);
+        when(studentRepository.search(null, pageable))
+                .thenReturn(new PageImpl<>(List.of(student)));
+        when(loanRepository.findTopByStudentOrderByCheckoutDateDesc(student))
+                .thenReturn(Optional.of(loan));
+        when(loanRepository.hasOverdueLoan(eq(student), any())).thenReturn(true);
+
+        // Act
+        var result = studentService.findAll(null, pageable);
+
+        // Assert
+        assertThat(result.getContent()).hasSize(1);
+        StudentSummaryDTO summary = result.getContent().get(0);
+        assertThat(summary.getRegistrationNumber()).isEqualTo(registration);
+        assertThat(summary.getProfessorName()).isEqualTo("Marcos Andrade");
+        assertThat(summary.isOverdue()).isTrue();
+
+        verify(loanRepository).findTopByStudentOrderByCheckoutDateDesc(student);
+        verify(loanRepository).hasOverdueLoan(eq(student), any());
+    }
+
+    @Test
+    void shouldReturnNullProfessor_WhenStudentNeverBorrowedEquipment() {
+        // Arrange
+        Pageable pageable = PageRequest.of(0, 10);
+        when(studentRepository.search("joão", pageable))
+                .thenReturn(new PageImpl<>(List.of(student)));
+        when(loanRepository.findTopByStudentOrderByCheckoutDateDesc(student))
+                .thenReturn(Optional.empty());
+        when(loanRepository.hasOverdueLoan(eq(student), any())).thenReturn(false);
+
+        // Act
+        var result = studentService.findAll("joão", pageable);
+
+        // Assert
+        StudentSummaryDTO summary = result.getContent().get(0);
+        assertThat(summary.getProfessorName()).isNull();
+        assertThat(summary.isOverdue()).isFalse();
+    }
+
+    @Test
     void shouldReturnCheckoutAndReturnEvents_WhenBuildingLoanHistory() {
         // Arrange
         Loan returnedLoan = new Loan();
@@ -289,7 +335,7 @@ class StudentServiceTest {
                 .orElseThrow();
         assertThat(checkoutEvent.getLoanId()).isEqualTo(1L);
         assertThat(checkoutEvent.getEquipmentName()).isEqualTo("Multímetro Digital");
-        assertThat(checkoutEvent.getProfessorName()).isEqualTo("Prof. Marcos Andrade");
+        assertThat(checkoutEvent.getProfessorName()).isEqualTo("Marcos Andrade");
         assertThat(checkoutEvent.getReturnCondition()).isNull();
 
         StudentLoanHistoryDTO returnEvent = result.getContent().stream()

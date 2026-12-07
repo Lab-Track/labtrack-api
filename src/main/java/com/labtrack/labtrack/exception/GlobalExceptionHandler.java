@@ -105,6 +105,11 @@ public class GlobalExceptionHandler{
         return notFoundResponse("Equipamento não encontrado", ex.getMessage());
     }
 
+    @ExceptionHandler(EquipmentUnitNotFoundException.class)
+    public ResponseEntity<ErrorResponse> handleEquipmentUnitNotFoundException(EquipmentUnitNotFoundException ex) {
+        return notFoundResponse("Unidade não encontrada", ex.getMessage());
+    }
+
     @ExceptionHandler(ProjectNotFoundException.class)
     public ResponseEntity<ErrorResponse> handleProjectNotFoundException(ProjectNotFoundException ex) {
         return notFoundResponse("Projeto não encontrado", ex.getMessage());
@@ -176,6 +181,21 @@ public class GlobalExceptionHandler{
     public ResponseEntity<ErrorResponse> handleEquipmentDeletionNotAllowedException(
             EquipmentDeletionNotAllowedException ex) {
         log.warn("Exclusão de equipamento não permitida: {}", ex.getMessage());
+
+        ErrorResponse error = ErrorResponse.builder()
+                .timestamp(LocalDateTime.now())
+                .status(HttpStatus.CONFLICT.value())
+                .error("Exclusão não permitida")
+                .message(ex.getMessage())
+                .build();
+
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(error);
+    }
+
+    @ExceptionHandler(StudentDeletionNotAllowedException.class)
+    public ResponseEntity<ErrorResponse> handleStudentDeletionNotAllowedException(
+            StudentDeletionNotAllowedException ex) {
+        log.warn("Exclusão de aluno não permitida: {}", ex.getMessage());
 
         ErrorResponse error = ErrorResponse.builder()
                 .timestamp(LocalDateTime.now())

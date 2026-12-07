@@ -4,6 +4,7 @@ import com.labtrack.labtrack.dto.EquipmentHistoryDTO;
 import com.labtrack.labtrack.dto.EquipmentRequestDTO;
 import com.labtrack.labtrack.dto.EquipmentResponseDTO;
 import com.labtrack.labtrack.dto.EquipmentStatusUpdateRequestDTO;
+import com.labtrack.labtrack.dto.EquipmentUnitDTO;
 import com.labtrack.labtrack.dto.PhotoUploadResponseDTO;
 import com.labtrack.labtrack.model.EquipmentStatus;
 import com.labtrack.labtrack.service.EquipmentService;
@@ -29,6 +30,7 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.security.Principal;
+import java.util.List;
 
 @Slf4j
 @Validated
@@ -237,6 +239,59 @@ public class EquipmentController {
         log.info("Requisição PATCH /api/equipment/{}/status - status={}", id, request.getStatus());
 
         EquipmentResponseDTO response = equipmentService.updateStatus(id, request, principal.getName());
+
+        return ResponseEntity.ok(response);
+    }
+
+    @Operation(
+            summary = "Listar unidades do equipamento",
+            description = "Lista cada unidade física do equipamento (1 por quantidade cadastrada) com o " +
+                    "status próprio dela, pra permitir alterar o status de uma unidade específica sem " +
+                    "afetar as demais (ex.: só 1 de 2 unidades idênticas em manutenção)."
+    )
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Unidades retornadas com sucesso"),
+            @ApiResponse(responseCode = "401", description = "Não autorizado - Token JWT inválido ou ausente"),
+            @ApiResponse(responseCode = "404", description = "Equipamento não encontrado")
+    })
+    @GetMapping("/{id}/units")
+    public ResponseEntity<List<EquipmentUnitDTO>> getUnits(
+            @PathVariable
+            @Parameter(description = "ID do equipamento", example = "1")
+            Long id) {
+
+        log.info("Requisição GET /api/equipment/{}/units", id);
+        return ResponseEntity.ok(equipmentService.listUnits(id));
+    }
+
+    @Operation(
+            summary = "Alterar status de uma unidade do equipamento",
+            description = "Altera o status de UMA unidade específica (não das demais unidades do mesmo " +
+                    "equipamento) e registra a alteração no histórico de status. Mesmas regras do " +
+                    "PATCH /{id}/status: EMPRESTADO não pode ser informado manualmente, e uma unidade com " +
+                    "empréstimo ativo não pode ter o status alterado."
+    )
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Status da unidade alterado com sucesso"),
+            @ApiResponse(responseCode = "400", description = "Status ausente ou fora do enum"),
+            @ApiResponse(responseCode = "401", description = "Não autorizado - Token JWT inválido ou ausente"),
+            @ApiResponse(responseCode = "404", description = "Equipamento ou unidade não encontrado"),
+            @ApiResponse(responseCode = "409", description = "Unidade emprestada ou status EMPRESTADO informado")
+    })
+    @PatchMapping("/{id}/units/{unitId}/status")
+    public ResponseEntity<EquipmentUnitDTO> updateUnitStatus(
+            @PathVariable
+            @Parameter(description = "ID do equipamento", example = "1")
+            Long id,
+            @PathVariable
+            @Parameter(description = "ID da unidade", example = "3")
+            Long unitId,
+            @Valid @RequestBody EquipmentStatusUpdateRequestDTO request,
+            Principal principal) {
+
+        log.info("Requisição PATCH /api/equipment/{}/units/{}/status - status={}", id, unitId, request.getStatus());
+
+        EquipmentUnitDTO response = equipmentService.updateUnitStatus(id, unitId, request, principal.getName());
 
         return ResponseEntity.ok(response);
     }
