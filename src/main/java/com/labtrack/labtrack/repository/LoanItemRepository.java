@@ -18,6 +18,14 @@ public interface LoanItemRepository extends JpaRepository<LoanItem, Long> {
             "WHERE li.equipment.id = :equipmentId")
     List<LoanItem> findByEquipmentId(@Param("equipmentId") Long equipmentId);
 
+    @Query("SELECT li FROM LoanItem li " +
+            "JOIN FETCH li.loan l " +
+            "JOIN FETCH li.equipment " +
+            "JOIN FETCH l.responsibleProfessor " +
+            "WHERE l.student.registrationNumber = :registrationNumber")
+    List<LoanItem> findByStudentRegistrationNumber(
+            @Param("registrationNumber") String registrationNumber);
+
     long countByEquipmentIdAndItemStatus(Long equipmentId, String itemStatus);
 
     boolean existsByEquipmentId(Long equipmentId);

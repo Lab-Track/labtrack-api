@@ -3,30 +3,47 @@ package com.labtrack.labtrack.service;
 import com.labtrack.labtrack.dto.ActiveLoanDTO;
 import com.labtrack.labtrack.dto.ActiveLoanItemDTO;
 import com.labtrack.labtrack.dto.StudentCreateRequest;
+import com.labtrack.labtrack.dto.StudentLoanHistoryDTO;
 import com.labtrack.labtrack.dto.StudentResponse;
 import com.labtrack.labtrack.exception.DuplicateRegistrationNumberException;
 import com.labtrack.labtrack.exception.StudentNotFoundException;
+import com.labtrack.labtrack.model.Equipment;
 import com.labtrack.labtrack.model.Loan;
 import com.labtrack.labtrack.model.LoanItem;
+import com.labtrack.labtrack.model.LoanReturn;
 import com.labtrack.labtrack.model.Student;
+import com.labtrack.labtrack.repository.LoanItemRepository;
 import com.labtrack.labtrack.repository.LoanRepository;
+import com.labtrack.labtrack.repository.LoanReturnRepository;
 import com.labtrack.labtrack.repository.StudentRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class StudentService {
 
+    private static final String EVENT_TYPE_CHECKOUT = "RETIRADA";
+    private static final String EVENT_TYPE_RETURN = "DEVOLUCAO";
+
     private final StudentRepository studentRepository;
     private final LoanRepository loanRepository;
+    private final LoanItemRepository loanItemRepository;
+    private final LoanReturnRepository loanReturnRepository;
 
     @Transactional(readOnly = true)
     public List<ActiveLoanDTO> findActiveLoansByRegistration(String registration) {
@@ -42,6 +59,33 @@ public class StudentService {
         return activeLoans.stream()
                 .map(this::convertToDTO)
                 .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public Page<StudentLoanHistoryDTO> findLoanHistoryByRegistration(String registration, Pageable pageable) {
+        log.info("Buscando histórico de empréstimos do aluno matrícula: {}", registration);
+
+        studentRepository.findByRegistrationNumber(registration)
+                .orElseThrow(() -> new StudentNotFoundException(registration));
+
+        List<StudentLoanHistoryDTO> history = new ArrayList<>();
+
+        loanItemRepository.findByStudentRegistrationNumber(registration).stream()
+                .collect(Collectors.groupingBy(item -> item.getLoan().getId()))
+                .values()
+                .forEach(items -> history.add(toCheckoutDTO(items)));
+
+        loanReturnRepository.findByStudentRegistrationNumber(registration).stream()
+                .collect(Collectors.groupingBy(
+                        lr -> Map.entry(lr.getLoanItem().getLoan().getId(), lr.getReturnDate())))
+                .values()
+                .forEach(returns -> history.add(toReturnDTO(returns)));
+
+        history.sort(Comparator.comparing(StudentLoanHistoryDTO::getEventDate).reversed());
+
+        log.info("Encontrados {} evento(s) de histórico para matrícula: {}", history.size(), registration);
+
+        return paginate(history, pageable);
     }
 
     @Transactional(readOnly = true)
@@ -172,5 +216,50 @@ public class StudentService {
                         .itemStatus(item.getItemStatus())
                         .build())
                 .toList();
+    }
+
+    private StudentLoanHistoryDTO toCheckoutDTO(List<LoanItem> items) {
+        Loan loan = items.get(0).getLoan();
+        Equipment equipment = items.get(0).getEquipment();
+        return StudentLoanHistoryDTO.builder()
+                .loanId(loan.getId())
+                .eventType(EVENT_TYPE_CHECKOUT)
+                .eventDate(loan.getCheckoutDate())
+                .equipmentId(equipment.getId())
+                .equipmentName(equipment.getName())
+                .professorName(loan.getResponsibleProfessor().getName())
+                .quantity(items.size())
+                .build();
+    }
+
+    // Uma devolução agrupa os LoanReturn do mesmo empréstimo com a mesma return_date: unidades
+    // devolvidas em momentos diferentes (devolução parcial) continuam como eventos separados.
+    private StudentLoanHistoryDTO toReturnDTO(List<LoanReturn> returns) {
+        LoanReturn first = returns.get(0);
+        Loan loan = first.getLoanItem().getLoan();
+        Equipment equipment = first.getLoanItem().getEquipment();
+        return StudentLoanHistoryDTO.builder()
+                .loanId(loan.getId())
+                .eventType(EVENT_TYPE_RETURN)
+                .eventDate(first.getReturnDate())
+                .equipmentId(equipment.getId())
+                .equipmentName(equipment.getName())
+                .professorName(loan.getResponsibleProfessor().getName())
+                .quantity(returns.size())
+                .returnCondition(first.getReturnCondition())
+                .build();
+    }
+
+    private Page<StudentLoanHistoryDTO> paginate(List<StudentLoanHistoryDTO> history, Pageable pageable) {
+        long total = history.size();
+        long start = pageable.getOffset();
+
+        if (start >= total) {
+            return new PageImpl<>(List.of(), pageable, total);
+        }
+
+        int startIndex = (int) start;
+        int endIndex = (int) Math.min(start + pageable.getPageSize(), total);
+        return new PageImpl<>(history.subList(startIndex, endIndex), pageable, total);
     }
 }

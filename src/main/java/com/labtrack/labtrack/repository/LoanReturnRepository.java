@@ -18,4 +18,13 @@ public interface LoanReturnRepository extends JpaRepository<LoanReturn, Long> {
             "JOIN FETCH l.responsibleProfessor " +
             "WHERE li.equipment.id = :equipmentId")
     List<LoanReturn> findByEquipmentId(@Param("equipmentId") Long equipmentId);
+
+    @Query("SELECT lr FROM LoanReturn lr " +
+            "JOIN FETCH lr.loanItem li " +
+            "JOIN FETCH li.equipment " +
+            "JOIN FETCH li.loan l " +
+            "JOIN FETCH l.responsibleProfessor " +
+            "WHERE l.student.registrationNumber = :registrationNumber")
+    List<LoanReturn> findByStudentRegistrationNumber(
+            @Param("registrationNumber") String registrationNumber);
 }

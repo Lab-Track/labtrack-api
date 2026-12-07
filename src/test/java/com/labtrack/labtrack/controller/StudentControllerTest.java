@@ -2,6 +2,7 @@ package com.labtrack.labtrack.controller;
 
 import com.labtrack.labtrack.dto.ActiveLoanDTO;
 import com.labtrack.labtrack.dto.ActiveLoanItemDTO;
+import com.labtrack.labtrack.dto.StudentLoanHistoryDTO;
 import com.labtrack.labtrack.dto.StudentResponse;
 import com.labtrack.labtrack.exception.StudentNotFoundException;
 import com.labtrack.labtrack.service.StudentService;
@@ -10,6 +11,9 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 
@@ -18,6 +22,8 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -28,6 +34,48 @@ class StudentControllerTest {
 
     @InjectMocks
     private StudentController studentController;
+
+    @Test
+    void shouldReturn200WithPage_WhenGettingLoanHistory() {
+        // Arrange
+        String registration = "2021001";
+        StudentLoanHistoryDTO event = StudentLoanHistoryDTO.builder()
+                .loanId(1L)
+                .eventType("RETIRADA")
+                .eventDate(LocalDateTime.now())
+                .equipmentId(1L)
+                .equipmentName("Multímetro Digital")
+                .professorName("Prof. Marcos Andrade")
+                .quantity(1)
+                .build();
+        Page<StudentLoanHistoryDTO> page = new PageImpl<>(List.of(event));
+
+        when(studentService.findLoanHistoryByRegistration(eq(registration), any(PageRequest.class)))
+                .thenReturn(page);
+
+        // Act
+        ResponseEntity<Page<StudentLoanHistoryDTO>> response =
+                studentController.getLoanHistory(registration, 0, 10);
+
+        // Assert
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody()).isNotNull();
+        assertThat(response.getBody().getContent()).hasSize(1);
+        assertThat(response.getBody().getContent().get(0).getEventType()).isEqualTo("RETIRADA");
+    }
+
+    @Test
+    void shouldThrowStudentNotFoundException_WhenGetLoanHistoryFindsNoStudent() {
+        // Arrange
+        String registration = "9999999";
+        when(studentService.findLoanHistoryByRegistration(eq(registration), any(PageRequest.class)))
+                .thenThrow(new StudentNotFoundException(registration));
+
+        // Act & Assert
+        assertThatThrownBy(() -> studentController.getLoanHistory(registration, 0, 10))
+                .isInstanceOf(StudentNotFoundException.class)
+                .hasMessageContaining(registration);
+    }
 
     @Test
     void shouldReturn200_WhenStudentHasActiveLoans() {
