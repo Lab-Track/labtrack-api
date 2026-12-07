@@ -4,10 +4,12 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.labtrack.labtrack.model.Equipment;
 import com.labtrack.labtrack.model.EquipmentStatus;
+import com.labtrack.labtrack.model.EquipmentUnit;
 import com.labtrack.labtrack.model.Loan;
 import com.labtrack.labtrack.model.Professor;
 import com.labtrack.labtrack.model.Student;
 import com.labtrack.labtrack.repository.EquipmentRepository;
+import com.labtrack.labtrack.repository.EquipmentUnitRepository;
 import com.labtrack.labtrack.repository.LoanItemRepository;
 import com.labtrack.labtrack.repository.LoanRepository;
 import com.labtrack.labtrack.repository.ProfessorRepository;
@@ -54,6 +56,8 @@ class LoanControllerIT {
     @Autowired
     private EquipmentRepository equipmentRepository;
     @Autowired
+    private EquipmentUnitRepository equipmentUnitRepository;
+    @Autowired
     private StudentRepository studentRepository;
     @Autowired
     private LoanRepository loanRepository;
@@ -88,7 +92,19 @@ class LoanControllerIT {
         e.setCategory("Medição");
         e.setLaboratory("Laboratório de Eletrônica");
         e.setQuantity(quantity);
-        return equipmentRepository.save(e);
+        e = equipmentRepository.save(e);
+
+        // LoanService reserva EquipmentUnit (não só o quantity do equipamento) ao criar um
+        // empréstimo — sem unidades disponíveis aqui, nenhum empréstimo de teste consegue ser criado.
+        for (int i = 1; i <= quantity; i++) {
+            EquipmentUnit unit = new EquipmentUnit();
+            unit.setEquipment(e);
+            unit.setUnitNumber(i);
+            unit.setStatus(EquipmentStatus.DISPONIVEL);
+            equipmentUnitRepository.save(unit);
+        }
+
+        return e;
     }
 
     private String validToken() {
@@ -160,9 +176,13 @@ class LoanControllerIT {
         assertThat(equipmentRepository.findById(equipment.getId()).orElseThrow().getCurrentStatus())
                 .isEqualTo(EquipmentStatus.EMPRESTADO);
         assertThat(studentRepository.findByRegistrationNumber("LOAN-2021001")).isPresent();
-        assertThat(statusHistoryRepository.findAll())
-                .anyMatch(h -> h.getEquipment().getId().equals(equipment.getId())
-                        && "EMPRESTADO".equals(h.getNewStatus()));
+        // A mudança de status por empréstimo é um recálculo de agregado (EquipmentService.
+        // recomputeAggregateStatus), não uma mudança manual — por isso não gera StatusHistory (esse
+        // registro fica reservado pra mudanças manuais via PATCH /status, com motivo e técnico). O
+        // rastro de quem pegou o equipamento fica no próprio Loan/LoanItem; aqui conferimos que a
+        // unidade reservada ficou EMPRESTADO.
+        assertThat(equipmentUnitRepository.findByEquipmentIdOrderByUnitNumber(equipment.getId()))
+                .anyMatch(unit -> unit.getStatus() == EquipmentStatus.EMPRESTADO);
     }
 
     @Test

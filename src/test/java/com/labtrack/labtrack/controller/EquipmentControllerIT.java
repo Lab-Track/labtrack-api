@@ -6,6 +6,7 @@ import com.labtrack.labtrack.dto.LoginRequest;
 import com.labtrack.labtrack.dto.LoginResponse;
 import com.labtrack.labtrack.model.Equipment;
 import com.labtrack.labtrack.model.EquipmentStatus;
+import com.labtrack.labtrack.model.EquipmentUnit;
 import com.labtrack.labtrack.model.Loan;
 import com.labtrack.labtrack.model.LoanItem;
 import com.labtrack.labtrack.model.LoanReturn;
@@ -15,6 +16,7 @@ import com.labtrack.labtrack.model.StatusHistory;
 import com.labtrack.labtrack.model.Student;
 import com.labtrack.labtrack.model.Technician;
 import com.labtrack.labtrack.repository.EquipmentRepository;
+import com.labtrack.labtrack.repository.EquipmentUnitRepository;
 import com.labtrack.labtrack.repository.LoanItemRepository;
 import com.labtrack.labtrack.repository.LoanRepository;
 import com.labtrack.labtrack.repository.LoanReturnRepository;
@@ -61,6 +63,9 @@ class EquipmentControllerIT {
 
     @Autowired
     private EquipmentRepository equipmentRepository;
+
+    @Autowired
+    private EquipmentUnitRepository equipmentUnitRepository;
 
     @Autowired
     private TechnicianRepository technicianRepository;
@@ -595,7 +600,9 @@ class EquipmentControllerIT {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(equipment.getId()))
                 .andExpect(jsonPath("$.status").value("MANUTENCAO"))
-                .andExpect(jsonPath("$.qtdDisponivel").value(1));
+                // qtdDisponivel conta unidades com status DISPONIVEL (não mais quantity - emprestados);
+                // a única unidade virou MANUTENCAO, então 0 unidades ficam disponíveis.
+                .andExpect(jsonPath("$.qtdDisponivel").value(0));
 
         StatusHistory history = entityManager
                 .createQuery("SELECT sh FROM StatusHistory sh WHERE sh.equipment.id = :id", StatusHistory.class)
@@ -603,7 +610,9 @@ class EquipmentControllerIT {
                 .getSingleResult();
         assertThat(history.getPreviousStatus()).isEqualTo("DISPONIVEL");
         assertThat(history.getNewStatus()).isEqualTo("MANUTENCAO");
-        assertThat(history.getReason()).isEqualTo("Display com defeito");
+        // O motivo agora vem prefixado com a unidade afetada (EquipmentService.changeUnitStatus),
+        // já que o PATCH pode mudar várias unidades de um equipamento numa só chamada.
+        assertThat(history.getReason()).isEqualTo("Unidade #1 — Display com defeito");
         assertThat(history.getTechnician().getLogin()).isEqualTo("tecnico.teste");
     }
 
@@ -717,7 +726,7 @@ class EquipmentControllerIT {
     }
 
     @Test
-    void updateEquipmentReturns200WithUpdatedData_KeepingCodeAndStatus() throws Exception {
+    void updateEquipmentReturns200WithUpdatedData_KeepingCodeAndIgnoringStatusField() throws Exception {
         Equipment equipment = saveEquipment(EquipmentStatus.MANUTENCAO);
         Map<String, Object> payload = updatePayload(4);
         payload.put("status", "INATIVO");
@@ -733,7 +742,11 @@ class EquipmentControllerIT {
                 .andExpect(jsonPath("$.fotoUrl").value("novo.jpg"))
                 .andExpect(jsonPath("$.qtdTotal").value(4))
                 .andExpect(jsonPath("$.codigo").value(equipment.getCode()))
-                .andExpect(jsonPath("$.status").value("MANUTENCAO"));
+                // "status": "INATIVO" no payload é ignorado (só muda via PATCH /status). O valor
+                // aqui vem do agregado das unidades: a unidade original fica MANUTENCAO, mas as 3
+                // novas (criadas pra cobrir o aumento de quantidade) nascem DISPONIVEL, então o
+                // agregado passa a DISPONIVEL (ver EquipmentService.computeAggregateStatus).
+                .andExpect(jsonPath("$.status").value("DISPONIVEL"));
     }
 
     @Test
@@ -790,7 +803,18 @@ class EquipmentControllerIT {
         equipment.setCategory("Medição");
         equipment.setLaboratory("Laboratório de Eletrônica");
         equipment.setQuantity(1);
-        return equipmentRepository.save(equipment);
+        equipment = equipmentRepository.save(equipment);
+
+        // Desde a introdução de EquipmentUnit, o status e a disponibilidade vêm das unidades, não
+        // mais só do campo currentStatus — sem isso, endpoints que operam por unidade (status,
+        // empréstimo) não encontram nenhuma unidade pra agir.
+        EquipmentUnit unit = new EquipmentUnit();
+        unit.setEquipment(equipment);
+        unit.setUnitNumber(1);
+        unit.setStatus(status);
+        equipmentUnitRepository.save(unit);
+
+        return equipment;
     }
 
     private void saveStatusHistory(Equipment equipment) {
@@ -831,7 +855,35 @@ class EquipmentControllerIT {
         item.setCheckoutPhoto("checkout.jpg");
         item.setCheckoutCondition("GOOD");
         item.setItemStatus(itemStatus);
+        if ("loaned".equals(itemStatus)) {
+            item.setUnit(claimUnitForTest(equipment));
+        }
         loanItemRepository.save(item);
+    }
+
+    // Reaproveita uma unidade DISPONIVEL do equipamento (como um empréstimo real faria) ou cria uma
+    // nova já EMPRESTADO, pra manter o endpoint de status (que age por unidade) consistente com o
+    // loan_item criado aqui.
+    private EquipmentUnit claimUnitForTest(Equipment equipment) {
+        return equipmentUnitRepository
+                .findByEquipmentIdAndStatusOrderByUnitNumberDesc(equipment.getId(), EquipmentStatus.DISPONIVEL)
+                .stream()
+                .findFirst()
+                .map(unit -> {
+                    unit.setStatus(EquipmentStatus.EMPRESTADO);
+                    return equipmentUnitRepository.save(unit);
+                })
+                .orElseGet(() -> {
+                    int nextUnitNumber = equipmentUnitRepository
+                            .findTopByEquipmentIdOrderByUnitNumberDesc(equipment.getId())
+                            .map(unit -> unit.getUnitNumber() + 1)
+                            .orElse(1);
+                    EquipmentUnit unit = new EquipmentUnit();
+                    unit.setEquipment(equipment);
+                    unit.setUnitNumber(nextUnitNumber);
+                    unit.setStatus(EquipmentStatus.EMPRESTADO);
+                    return equipmentUnitRepository.save(unit);
+                });
     }
 
     private Map<String, Object> newEquipmentBody() {
