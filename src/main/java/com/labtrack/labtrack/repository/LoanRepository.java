@@ -39,6 +39,14 @@ public interface LoanRepository extends JpaRepository<Loan, Long> {
             "AND COALESCE(l.extendedDate, l.expectedReturnDate) < :now))")
     boolean hasOverdueLoan(@Param("student") Student student, @Param("now") LocalDateTime now);
 
+    // RF10: mesma regra de atraso da RN05 (prazo vigente vencido e ainda aberto). O critério final
+    // depende da EA04; se mudar, altere aqui, em hasOverdueLoan e em markOverdueLoans.
+    @Query("SELECT l FROM Loan l WHERE l.loanStatus = 'late' OR " +
+            "(l.loanStatus IN ('in_progress', 'partial') " +
+            "AND COALESCE(l.extendedDate, l.expectedReturnDate) < :now) " +
+            "ORDER BY COALESCE(l.extendedDate, l.expectedReturnDate) ASC, l.id ASC")
+    List<Loan> findOverdueLoans(@Param("now") LocalDateTime now);
+
     @Modifying(clearAutomatically = true)
     @Query("UPDATE Loan l SET l.loanStatus = 'late' WHERE l.loanStatus IN ('in_progress', 'partial') " +
             "AND COALESCE(l.extendedDate, l.expectedReturnDate) < :now")

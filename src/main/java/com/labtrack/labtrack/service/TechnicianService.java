@@ -4,6 +4,7 @@ import com.labtrack.labtrack.dto.TechnicianCreateRequest;
 import com.labtrack.labtrack.dto.TechnicianResponse;
 import com.labtrack.labtrack.exception.DuplicateTechnicianEmailException;
 import com.labtrack.labtrack.model.Technician;
+import com.labtrack.labtrack.model.UserRole;
 import com.labtrack.labtrack.repository.TechnicianRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -33,11 +34,12 @@ public class TechnicianService {
         technician.setLogin(request.email());
         technician.setEmail(request.email());
         technician.setPasswordHash(passwordEncoder.encode(request.password()));
+        technician.setRole(request.role() != null ? request.role() : UserRole.TECNICO);
 
         Technician saved = technicianRepository.save(technician);
 
-        log.info("Técnico cadastrado com id: {}", saved.getId());
+        log.info("Usuário cadastrado com id: {}, papel: {}", saved.getId(), saved.getRole());
 
-        return new TechnicianResponse(saved.getId(), saved.getName(), saved.getEmail());
+        return new TechnicianResponse(saved.getId(), saved.getName(), saved.getEmail(), saved.getRole());
     }
 }
