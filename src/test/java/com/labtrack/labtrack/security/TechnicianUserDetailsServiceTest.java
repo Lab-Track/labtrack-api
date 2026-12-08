@@ -35,7 +35,7 @@ class TechnicianUserDetailsServiceTest {
         assertEquals("tecnico.teste", userDetails.getUsername());
         assertEquals("hashed-password", userDetails.getPassword());
         assertTrue(userDetails.getAuthorities().stream()
-                .anyMatch(authority -> authority.getAuthority().equals("ROLE_TECHNICIAN")));
+                .anyMatch(authority -> authority.getAuthority().equals("ROLE_TECNICO")));
     }
 
     @Test

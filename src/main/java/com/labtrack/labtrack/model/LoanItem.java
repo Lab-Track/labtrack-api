@@ -33,6 +33,12 @@ public class LoanItem {
     @JoinColumn(name = "equipment_id", nullable = false)
     private Equipment equipment;
 
+    // Nullable: LoanItem de empréstimos criados antes da V10 (unidades por equipamento) não têm
+    // uma unidade específica vinculada. Novos empréstimos sempre preenchem este campo.
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "equipment_unit_id")
+    private EquipmentUnit unit;
+
     @Column(name = "checkout_photo", nullable = false)
     private String checkoutPhoto;
 
