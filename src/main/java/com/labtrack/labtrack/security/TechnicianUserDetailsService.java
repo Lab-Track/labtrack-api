@@ -24,7 +24,7 @@ public class TechnicianUserDetailsService implements UserDetailsService {
 
         return User.withUsername(technician.getLogin())
                 .password(technician.getPasswordHash())
-                .authorities("ROLE_TECHNICIAN")
+                .roles(technician.getRole().name())
                 .build();
     }
 }

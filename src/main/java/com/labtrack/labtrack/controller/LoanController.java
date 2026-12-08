@@ -88,7 +88,8 @@ public class LoanController {
             summary = "Listar empréstimos em atraso (RF10)",
             description = "Lista os empréstimos abertos cujo prazo vigente (prorrogado, se houver) já venceu, " +
                     "do prazo mais antigo para o mais recente, com dias de atraso e o contato do aluno. " +
-                    "Critério de atraso: prazo < agora; pode mudar quando a EA04 for validada. "
+                    "Critério de atraso: prazo < agora; pode mudar quando a EA04 for validada. " +
+                    "Acessível também ao perfil VISUALIZADOR."
     )
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "Lista retornada (vazia se não houver atraso)"),

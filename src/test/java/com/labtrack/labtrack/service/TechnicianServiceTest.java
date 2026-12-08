@@ -4,6 +4,7 @@ import com.labtrack.labtrack.dto.TechnicianCreateRequest;
 import com.labtrack.labtrack.dto.TechnicianResponse;
 import com.labtrack.labtrack.exception.DuplicateTechnicianEmailException;
 import com.labtrack.labtrack.model.Technician;
+import com.labtrack.labtrack.model.UserRole;
 import com.labtrack.labtrack.repository.TechnicianRepository;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -63,6 +64,24 @@ class TechnicianServiceTest {
         Technician saved = captor.getValue();
         assertThat(saved.getLogin()).isEqualTo("ana@lab.com");
         assertThat(saved.getPasswordHash()).isEqualTo("hashed-senha-qualquer");
+        assertThat(saved.getRole()).isEqualTo(UserRole.TECNICO);
+        assertThat(result.role()).isEqualTo(UserRole.TECNICO);
+    }
+
+    @Test
+    void shouldCreateViewer_WhenRoleIsViewer() {
+        technicianService = new TechnicianService(technicianRepository, passwordEncoder);
+        TechnicianCreateRequest request = new TechnicianCreateRequest(
+                "Bruno Viana", "bruno@lab.com", "senha-qualquer", UserRole.VISUALIZADOR);
+
+        when(technicianRepository.findByLogin("bruno@lab.com")).thenReturn(Optional.empty());
+        when(passwordEncoder.encode("senha-qualquer")).thenReturn("hash");
+        when(technicianRepository.save(any(Technician.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+
+        TechnicianResponse result = technicianService.createTechnician(request);
+
+        assertThat(result.role()).isEqualTo(UserRole.VISUALIZADOR);
     }
 
     @Test
