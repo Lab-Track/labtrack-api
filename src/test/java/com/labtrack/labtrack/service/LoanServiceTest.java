@@ -6,6 +6,7 @@ import com.labtrack.labtrack.dto.LoanResponseDTO;
 import com.labtrack.labtrack.dto.LoanReturnRequestDTO;
 import com.labtrack.labtrack.dto.LoanSummaryDTO;
 import com.labtrack.labtrack.dto.LoanUpdateRequestDTO;
+import com.labtrack.labtrack.dto.OverdueLoanDTO;
 import com.labtrack.labtrack.exception.EquipmentNotAvailableException;
 import com.labtrack.labtrack.exception.EquipmentNotFoundException;
 import com.labtrack.labtrack.exception.LoanNotAllowedException;
@@ -374,6 +375,50 @@ class LoanServiceTest {
         List<LoanSummaryDTO> result = loanService.findAllActiveLoans();
 
         assertThat(result).isEmpty();
+    }
+
+    @Test
+    void listsOverdueLoansWithDaysOverdueAndStudentContact() {
+        student.setEmail("ana@email.com");
+        student.setPhone("11999999999");
+
+        Loan loan = new Loan();
+        loan.setId(300L);
+        loan.setStudent(student);
+        loan.setResponsibleProfessor(professor);
+        loan.setTechnician(technician);
+        loan.setCheckoutDate(LocalDateTime.now().minusDays(10));
+        loan.setExpectedReturnDate(LocalDateTime.now().minusDays(5).minusHours(1));
+        loan.setExtendedDate(LocalDateTime.now().minusDays(3).minusHours(1));
+        loan.setLoanStatus("late");
+
+        LoanItem loanedItem = new LoanItem();
+        loanedItem.setEquipment(equipment);
+        loanedItem.setItemStatus("loaned");
+        loan.setLoanItems(List.of(loanedItem));
+
+        when(loanRepository.findOverdueLoans(any(LocalDateTime.class))).thenReturn(List.of(loan));
+
+        List<OverdueLoanDTO> result = loanService.findOverdueLoans();
+
+        assertThat(result).hasSize(1);
+        OverdueLoanDTO overdue = result.get(0);
+        assertThat(overdue.getLoanId()).isEqualTo(300L);
+        assertThat(overdue.getEquipmentName()).isEqualTo("Osciloscópio");
+        assertThat(overdue.getQuantity()).isEqualTo(1);
+        assertThat(overdue.getStudentEmail()).isEqualTo("ana@email.com");
+        assertThat(overdue.getStudentPhone()).isEqualTo("11999999999");
+        assertThat(overdue.getProfessorName()).isEqualTo("Carlos Lima");
+        // O prazo vigente é o prorrogado, não o original.
+        assertThat(overdue.getDueDate()).isEqualTo(loan.getExtendedDate());
+        assertThat(overdue.getDaysOverdue()).isEqualTo(3);
+    }
+
+    @Test
+    void returnsEmptyListWhenThereAreNoOverdueLoans() {
+        when(loanRepository.findOverdueLoans(any(LocalDateTime.class))).thenReturn(List.of());
+
+        assertThat(loanService.findOverdueLoans()).isEmpty();
     }
 
     @Test

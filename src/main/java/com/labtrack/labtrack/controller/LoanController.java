@@ -5,6 +5,7 @@ import com.labtrack.labtrack.dto.LoanResponseDTO;
 import com.labtrack.labtrack.dto.LoanReturnRequestDTO;
 import com.labtrack.labtrack.dto.LoanReturnResponseDTO;
 import com.labtrack.labtrack.dto.LoanSummaryDTO;
+import com.labtrack.labtrack.dto.OverdueLoanDTO;
 import com.labtrack.labtrack.dto.LoanUpdateRequestDTO;
 import com.labtrack.labtrack.dto.LoanUpdateResponseDTO;
 import com.labtrack.labtrack.service.LoanService;
@@ -81,6 +82,23 @@ public class LoanController {
         List<LoanSummaryDTO> loans = loanService.findAllActiveLoans();
 
         return ResponseEntity.ok(loans);
+    }
+
+    @Operation(
+            summary = "Listar empréstimos em atraso (RF10)",
+            description = "Lista os empréstimos abertos cujo prazo vigente (prorrogado, se houver) já venceu, " +
+                    "do prazo mais antigo para o mais recente, com dias de atraso e o contato do aluno. " +
+                    "Critério de atraso: prazo < agora; pode mudar quando a EA04 for validada. "
+    )
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Lista retornada (vazia se não houver atraso)"),
+            @ApiResponse(responseCode = "401", description = "Não autorizado - Token JWT inválido ou ausente")
+    })
+    @GetMapping("/overdue")
+    public ResponseEntity<List<OverdueLoanDTO>> listOverdueLoans() {
+        log.info("Requisição GET /api/loans/overdue");
+
+        return ResponseEntity.ok(loanService.findOverdueLoans());
     }
 
     @Operation(

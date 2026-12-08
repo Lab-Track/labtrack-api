@@ -9,6 +9,7 @@ import com.labtrack.labtrack.dto.LoanReturnResponseDTO;
 import com.labtrack.labtrack.dto.LoanSummaryDTO;
 import com.labtrack.labtrack.dto.LoanUpdateRequestDTO;
 import com.labtrack.labtrack.dto.LoanUpdateResponseDTO;
+import com.labtrack.labtrack.dto.OverdueLoanDTO;
 import com.labtrack.labtrack.exception.EquipmentNotAvailableException;
 import com.labtrack.labtrack.exception.EquipmentNotFoundException;
 import com.labtrack.labtrack.exception.LoanNotAllowedException;
@@ -38,6 +39,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -170,6 +172,23 @@ public class LoanService {
                 .toList();
 
         log.info("Retornando {} empréstimo(s) em andamento", loans.size());
+        return loans;
+    }
+
+    /**
+     * Lista os empréstimos em atraso (RF10), do prazo mais antigo para o mais recente, com o contato do
+     * aluno para o alerta. Não depende do job de atraso já ter rodado (ver LoanRepository.findOverdueLoans).
+     */
+    @Transactional(readOnly = true)
+    public List<OverdueLoanDTO> findOverdueLoans() {
+        log.info("Buscando empréstimos em atraso");
+
+        LocalDateTime now = LocalDateTime.now();
+        List<OverdueLoanDTO> loans = loanRepository.findOverdueLoans(now).stream()
+                .map(loan -> toOverdue(loan, now))
+                .toList();
+
+        log.info("Retornando {} empréstimo(s) em atraso", loans.size());
         return loans;
     }
 
@@ -382,6 +401,32 @@ public class LoanService {
                         ? loan.getExtendedDate() : loan.getExpectedReturnDate())
                 .loanStatus(loan.getLoanStatus())
                 .notes(loan.getNotes())
+                .build();
+    }
+
+    private OverdueLoanDTO toOverdue(Loan loan, LocalDateTime now) {
+        List<LoanItem> items = loan.getLoanItems() != null ? loan.getLoanItems() : List.of();
+        List<LoanItem> activeItems = items.stream()
+                .filter(item -> ITEM_STATUS_LOANED.equals(item.getItemStatus()))
+                .toList();
+        Equipment equipment = activeItems.isEmpty() ? null : activeItems.get(0).getEquipment();
+        LocalDateTime dueDate = loan.getExtendedDate() != null
+                ? loan.getExtendedDate() : loan.getExpectedReturnDate();
+        Student student = loan.getStudent();
+
+        return OverdueLoanDTO.builder()
+                .loanId(loan.getId())
+                .equipmentId(equipment != null ? equipment.getId() : null)
+                .equipmentName(equipment != null ? equipment.getName() : null)
+                .quantity(activeItems.size())
+                .studentName(student.getName())
+                .studentRegistrationNumber(student.getRegistrationNumber())
+                .studentEmail(student.getEmail())
+                .studentPhone(student.getPhone())
+                .professorName(loan.getResponsibleProfessor().getName())
+                .checkoutDate(loan.getCheckoutDate())
+                .dueDate(dueDate)
+                .daysOverdue(Math.max(0, Duration.between(dueDate, now).toDays()))
                 .build();
     }
 

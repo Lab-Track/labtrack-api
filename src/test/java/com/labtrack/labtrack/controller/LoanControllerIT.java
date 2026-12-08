@@ -35,6 +35,9 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.hasItem;
+import static org.hamcrest.Matchers.not;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -280,6 +283,40 @@ class LoanControllerIT {
                 .isEqualTo("in_progress");
         assertThat(loanRepository.findById(returned.getId()).orElseThrow().getLoanStatus())
                 .isEqualTo("returned");
+    }
+
+    // --- empréstimos em atraso (RF10) ---
+
+    @Test
+    void listOverdueLoansReturnsOnlyLoansPastTheirCurrentDueDate() throws Exception {
+        Student student = newStudent("LOAN-4100001", new BigDecimal("100.00"));
+        student.setPhone("11988887777");
+        Loan overdue = newLoan(student, LocalDateTime.now().minusDays(2), "in_progress");
+        Loan onTime = newLoan(student, LocalDateTime.now().plusDays(2), "in_progress");
+        Loan returned = newLoan(student, LocalDateTime.now().minusDays(5), "returned");
+        // Prazo original vencido, mas prorrogado para o futuro: não está atrasado.
+        Loan extended = newLoan(student, LocalDateTime.now().minusDays(2), "in_progress");
+        extended.setExtendedDate(LocalDateTime.now().plusDays(3));
+        loanRepository.save(extended);
+
+        mockMvc.perform(get("/api/loans/overdue")
+                        .header("Authorization", "Bearer " + validToken()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].loanId").value(hasItem(overdue.getId().intValue())))
+                .andExpect(jsonPath("$[*].loanId").value(not(hasItem(onTime.getId().intValue()))))
+                .andExpect(jsonPath("$[*].loanId").value(not(hasItem(returned.getId().intValue()))))
+                .andExpect(jsonPath("$[*].loanId").value(not(hasItem(extended.getId().intValue()))))
+                .andExpect(jsonPath("$[?(@.loanId == " + overdue.getId() + ")].daysOverdue").value(hasItem(2)))
+                .andExpect(jsonPath("$[?(@.loanId == " + overdue.getId() + ")].studentEmail")
+                        .value(hasItem("existente@email.com")))
+                .andExpect(jsonPath("$[?(@.loanId == " + overdue.getId() + ")].studentPhone")
+                        .value(hasItem("11988887777")));
+    }
+
+    @Test
+    void listOverdueLoansWithoutTokenReturnsUnauthorized() throws Exception {
+        mockMvc.perform(get("/api/loans/overdue"))
+                .andExpect(status().isUnauthorized());
     }
 
     // --- devolução (RF04) ---
