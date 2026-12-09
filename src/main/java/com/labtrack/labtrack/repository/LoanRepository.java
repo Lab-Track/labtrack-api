@@ -47,6 +47,15 @@ public interface LoanRepository extends JpaRepository<Loan, Long> {
             "ORDER BY COALESCE(l.extendedDate, l.expectedReturnDate) ASC, l.id ASC")
     List<Loan> findOverdueLoans(@Param("now") LocalDateTime now);
 
+    @Query("SELECT COUNT(l) FROM Loan l WHERE l.loanStatus <> 'returned'")
+    long countActiveLoans();
+
+    // Mesma regra de atraso de findOverdueLoans, só contando (usado no resumo público do login).
+    @Query("SELECT COUNT(l) FROM Loan l WHERE l.loanStatus = 'late' OR " +
+            "(l.loanStatus IN ('in_progress', 'partial') " +
+            "AND COALESCE(l.extendedDate, l.expectedReturnDate) < :now)")
+    long countOverdueLoans(@Param("now") LocalDateTime now);
+
     @Modifying(clearAutomatically = true)
     @Query("UPDATE Loan l SET l.loanStatus = 'late' WHERE l.loanStatus IN ('in_progress', 'partial') " +
             "AND COALESCE(l.extendedDate, l.expectedReturnDate) < :now")

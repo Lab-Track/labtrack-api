@@ -43,6 +43,9 @@ public class SecurityConfig {
                                 "/api/auth/login", "/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html", "/error",
                                 "/uploads/**", "/actuator/health")
                         .permitAll()
+                        // Resumo agregado (só contagens) exibido na tela de login, antes da autenticação.
+                        .requestMatchers(HttpMethod.GET, "/api/public/summary")
+                        .permitAll()
                         // VISUALIZADOR (EA05) só consulta empréstimos em andamento e em atraso.
                         .requestMatchers(HttpMethod.GET, "/api/loans", "/api/loans/overdue")
                         .hasAnyRole(UserRole.TECNICO.name(), UserRole.VISUALIZADOR.name())
