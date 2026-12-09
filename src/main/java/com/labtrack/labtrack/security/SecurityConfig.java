@@ -4,7 +4,6 @@ import com.labtrack.labtrack.model.UserRole;
 import org.springframework.context.annotation.Bean;
 import org.springframework.http.HttpMethod;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.context.annotation.Profile;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.authentication.configuration.AuthenticationConfiguration;
@@ -14,7 +13,6 @@ import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 
 @Configuration
-@Profile("dev")
 public class SecurityConfig {
 
     private final JwtService jwtService;
@@ -43,7 +41,7 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(
                                 "/api/auth/login", "/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html", "/error",
-                                "/uploads/**")
+                                "/uploads/**", "/actuator/health")
                         .permitAll()
                         // VISUALIZADOR (EA05) só consulta empréstimos em andamento e em atraso.
                         .requestMatchers(HttpMethod.GET, "/api/loans", "/api/loans/overdue")

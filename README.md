@@ -70,6 +70,32 @@ Login via `POST /api/auth/login` com `{ "login": "...", "password": "..." }`, re
 
 A chave de assinatura do JWT vem de `jwt.secret` (`application.yml`), com um valor padrao apenas para dev local — em outros ambientes, defina a variavel de ambiente `JWT_SECRET`.
 
-Tecnico de teste (inserido via migration `V2__seed_test_technician.sql`, so para uso local):
+Tecnico de teste (inserido via `db/seed/V2__seed_test_technician.sql`, so no perfil `dev`):
 - login: `tecnico.teste`
 - senha: `Senha@123`
+
+## Perfis e dados de exemplo
+
+- `dev` (padrao local): aplica `db/migration` e tambem `db/seed` (tecnico de teste, equipamentos e professores de exemplo).
+- `prod`: aplica so `db/migration`, sem dados de exemplo, e exige as variaveis de banco e de JWT.
+
+## Deploy (Docker / Coolify)
+
+A imagem e gerada pelo `Dockerfile` da raiz (build com Gradle, roda com JRE 17 e usuario sem root, porta 8080, perfil `prod`).
+
+Variaveis de ambiente:
+
+| Variavel | Obrigatoria | Descricao |
+|---|---|---|
+| `SPRING_PROFILES_ACTIVE` | nao (padrao `prod` na imagem) | perfil do Spring |
+| `DB_URL` | sim | ex.: `jdbc:postgresql://<host>:5432/labtrack` |
+| `DB_USER` / `DB_PASSWORD` | sim | credenciais do Postgres |
+| `JWT_SECRET` | sim | no minimo 32 caracteres (`openssl rand -base64 64`) |
+| `APP_BASE_URL` | sim | URL publica da API, usada nas URLs das fotos |
+| `CORS_ALLOWED_ORIGINS` | sim | URLs do front, separadas por virgula |
+| `ADMIN_LOGIN` / `ADMIN_PASSWORD` | no primeiro deploy | e-mail e senha do primeiro tecnico, criado so se o banco nao tiver nenhum |
+| `ADMIN_NAME` | nao | nome do primeiro tecnico (padrao `Administrador`) |
+| `SWAGGER_ENABLED` | nao | `true` liga o Swagger no perfil `prod` |
+| `TZ` | nao (padrao `America/Fortaleza`) | fuso horario |
+
+Monte um volume persistente em `/app/uploads` (fotos dos equipamentos). Healthcheck: `GET /actuator/health`.

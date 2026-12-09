@@ -2,15 +2,16 @@ spring:
   application:
     name: labtrack
   profiles:
+    # Perfil padrão para rodar local. Em servidor, defina SPRING_PROFILES_ACTIVE=prod.
     active: dev
   datasource:
-    url: jdbc:postgresql://localhost:5432/labtrack
-    username: labtrack
-    password: labtrack
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/labtrack}
+    username: ${DB_USER:labtrack}
+    password: ${DB_PASSWORD:labtrack}
   jpa:
     hibernate:
       ddl-auto: validate
-    show-sql: true
+    show-sql: false
   flyway:
     locations: classpath:db/migration
   servlet:
@@ -19,9 +20,14 @@ spring:
       max-request-size: 5MB
 
 app:
-  upload-dir: uploads/equipment-photos
+  upload-dir: ${UPLOAD_DIR:uploads/equipment-photos}
   upload-url-prefix: /uploads/equipment-photos
   base-url: ${APP_BASE_URL:http://localhost:8080}
+  admin:
+    # Técnico criado no primeiro start quando a tabela technician está vazia (ver AdminBootstrap).
+    login: ${ADMIN_LOGIN:}
+    password: ${ADMIN_PASSWORD:}
+    name: ${ADMIN_NAME:Administrador}
 
 cors:
   # Origens do front permitidas, separadas por vírgula (ex.: CORS_ALLOWED_ORIGINS=https://app.exemplo.com)
@@ -31,3 +37,12 @@ cors:
 jwt:
   secret: ${JWT_SECRET:dev-only-secret-change-me-0123456789abcdef}
   expiration-ms: 28800000
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
