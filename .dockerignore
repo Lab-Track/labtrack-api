@@ -1,0 +1,10 @@
+.git
+.github
+.gradle
+.idea
+.vscode
+build
+uploads
+docs
+*.iml
+docker-compose.yml
