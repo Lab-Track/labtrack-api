@@ -1,0 +1,17 @@
+# Perfil de produção: sem dados de exemplo e sem valores padrão para segredos.
+# A aplicação não sobe se DB_URL, DB_USER, DB_PASSWORD ou JWT_SECRET não estiverem definidos.
+spring:
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USER}
+    password: ${DB_PASSWORD}
+
+jwt:
+  secret: ${JWT_SECRET}
+
+# Swagger desligado por padrão; SWAGGER_ENABLED=true liga (útil no ambiente de development).
+springdoc:
+  api-docs:
+    enabled: ${SWAGGER_ENABLED:false}
+  swagger-ui:
+    enabled: ${SWAGGER_ENABLED:false}

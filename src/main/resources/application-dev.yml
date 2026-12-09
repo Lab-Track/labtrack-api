@@ -1,0 +1,7 @@
+# Perfil de desenvolvimento: aplica também os dados de exemplo (técnico de teste,
+# equipamentos e professores) que ficam em db/seed e nunca vão para produção.
+spring:
+  jpa:
+    show-sql: true
+  flyway:
+    locations: classpath:db/migration,classpath:db/seed
