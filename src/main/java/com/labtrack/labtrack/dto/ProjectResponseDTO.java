@@ -21,6 +21,9 @@ public class ProjectResponseDTO {
     @Schema(description = "Nome do projeto", example = "Sensores IoT")
     private String name;
 
+    @Schema(description = "ID do professor responsável pelo projeto", example = "1")
+    private Long professorId;
+
     @JsonProperty("professorResponsavel")
     @Schema(description = "Nome do professor responsável pelo projeto", example = "Carlos Lima")
     private String professorName;

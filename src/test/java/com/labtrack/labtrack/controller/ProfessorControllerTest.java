@@ -1,5 +1,6 @@
 package com.labtrack.labtrack.controller;
 
+import com.labtrack.labtrack.dto.ProfessorCreateRequestDTO;
 import com.labtrack.labtrack.dto.ProfessorResponseDTO;
 import com.labtrack.labtrack.service.ProfessorService;
 import org.junit.jupiter.api.Test;
@@ -44,5 +45,18 @@ class ProfessorControllerTest {
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(response.getBody()).isEmpty();
+    }
+
+    @Test
+    void shouldReturn201WhenProfessorIsCreated() {
+        ProfessorCreateRequestDTO request =
+                new ProfessorCreateRequestDTO("Ana Pereira", "ana.pereira@labtrack.local");
+        ProfessorResponseDTO created = ProfessorResponseDTO.builder().id(7L).name("Ana Pereira").build();
+        when(professorService.create(request)).thenReturn(created);
+
+        ResponseEntity<ProfessorResponseDTO> response = professorController.createProfessor(request);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        assertThat(response.getBody()).isEqualTo(created);
     }
 }
