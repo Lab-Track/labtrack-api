@@ -432,6 +432,7 @@ public class EquipmentService {
         return ProjectResponseDTO.builder()
                 .id(project.getId())
                 .name(project.getName())
+                .professorId(project.getProfessor().getId())
                 .professorName(project.getProfessor().getName())
                 .build();
     }

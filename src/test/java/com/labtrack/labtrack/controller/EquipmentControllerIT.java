@@ -475,7 +475,7 @@ class EquipmentControllerIT {
                         .content(objectMapper.writeValueAsString(body)))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.projeto.id").value(project.getId()))
-                .andExpect(jsonPath("$.projeto.nome").value("Sensores IoT"));
+                .andExpect(jsonPath("$.projeto.nome").value(project.getName()));
     }
 
     @Test
@@ -708,7 +708,7 @@ class EquipmentControllerIT {
         entityManager.persist(professor);
 
         Project project = new Project();
-        project.setName("Sensores IoT");
+        project.setName("Sensores IoT " + System.nanoTime());
         project.setProfessor(professor);
         entityManager.persist(project);
 

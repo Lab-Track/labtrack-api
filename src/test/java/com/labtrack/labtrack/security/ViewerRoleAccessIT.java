@@ -101,6 +101,12 @@ class ViewerRoleAccessIT {
                 .andExpect(status().isForbidden());
         mockMvc.perform(delete("/api/equipment/1").header("Authorization", token))
                 .andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/projects").header("Authorization", token)
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/professors").header("Authorization", token)
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isForbidden());
         mockMvc.perform(post("/api/technician").header("Authorization", token)
                         .contentType(MediaType.APPLICATION_JSON).content("{}"))
                 .andExpect(status().isForbidden());

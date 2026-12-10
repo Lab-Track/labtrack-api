@@ -1,5 +1,6 @@
 package com.labtrack.labtrack.controller;
 
+import com.labtrack.labtrack.dto.ProjectRequestDTO;
 import com.labtrack.labtrack.dto.ProjectResponseDTO;
 import com.labtrack.labtrack.service.ProjectService;
 import org.junit.jupiter.api.Test;
@@ -13,6 +14,7 @@ import org.springframework.http.ResponseEntity;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -48,5 +50,37 @@ class ProjectControllerTest {
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(response.getBody()).isEmpty();
+    }
+
+    @Test
+    void shouldReturn201_WhenProjectIsCreated() {
+        ProjectRequestDTO request = new ProjectRequestDTO("SparkIMP", 1L);
+        ProjectResponseDTO created = ProjectResponseDTO.builder().id(5L).name("SparkIMP").build();
+        when(projectService.create(request)).thenReturn(created);
+
+        ResponseEntity<ProjectResponseDTO> response = projectController.createProject(request);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        assertThat(response.getBody()).isEqualTo(created);
+    }
+
+    @Test
+    void shouldReturn200_WhenProjectIsUpdated() {
+        ProjectRequestDTO request = new ProjectRequestDTO("SparkIMP", 1L);
+        ProjectResponseDTO updated = ProjectResponseDTO.builder().id(5L).name("SparkIMP").build();
+        when(projectService.update(5L, request)).thenReturn(updated);
+
+        ResponseEntity<ProjectResponseDTO> response = projectController.updateProject(5L, request);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody()).isEqualTo(updated);
+    }
+
+    @Test
+    void shouldReturn204_WhenProjectIsDeleted() {
+        ResponseEntity<Void> response = projectController.deleteProject(5L);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);
+        verify(projectService).delete(5L);
     }
 }

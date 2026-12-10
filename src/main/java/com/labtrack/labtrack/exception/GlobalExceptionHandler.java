@@ -321,6 +321,51 @@ public class GlobalExceptionHandler{
         return ResponseEntity.status(HttpStatus.CONFLICT).body(error);
     }
 
+    @ExceptionHandler(ProjectAlreadyExistsException.class)
+    public ResponseEntity<ErrorResponse> handleProjectAlreadyExistsException(
+            ProjectAlreadyExistsException ex) {
+        log.warn("Projeto duplicado: {}", ex.getMessage());
+
+        ErrorResponse error = ErrorResponse.builder()
+                .timestamp(LocalDateTime.now())
+                .status(HttpStatus.CONFLICT.value())
+                .error("Projeto já cadastrado")
+                .message(ex.getMessage())
+                .build();
+
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(error);
+    }
+
+    @ExceptionHandler(ProjectDeletionNotAllowedException.class)
+    public ResponseEntity<ErrorResponse> handleProjectDeletionNotAllowedException(
+            ProjectDeletionNotAllowedException ex) {
+        log.warn("Exclusão de projeto não permitida: {}", ex.getMessage());
+
+        ErrorResponse error = ErrorResponse.builder()
+                .timestamp(LocalDateTime.now())
+                .status(HttpStatus.CONFLICT.value())
+                .error("Exclusão não permitida")
+                .message(ex.getMessage())
+                .build();
+
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(error);
+    }
+
+    @ExceptionHandler(DuplicateProfessorEmailException.class)
+    public ResponseEntity<ErrorResponse> handleDuplicateProfessorEmailException(
+            DuplicateProfessorEmailException ex) {
+        log.warn("E-mail de professor duplicado: {}", ex.getMessage());
+
+        ErrorResponse error = ErrorResponse.builder()
+                .timestamp(LocalDateTime.now())
+                .status(HttpStatus.CONFLICT.value())
+                .error("E-mail já cadastrado")
+                .message(ex.getMessage())
+                .build();
+
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(error);
+    }
+
     private ResponseEntity<ErrorResponse> notFoundResponse(String errorLabel, String message) {
         log.warn("{}: {}", errorLabel, message);
 
