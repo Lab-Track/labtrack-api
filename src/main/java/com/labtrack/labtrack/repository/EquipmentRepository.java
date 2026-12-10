@@ -17,6 +17,8 @@ import java.util.List;
 @Repository
 public interface EquipmentRepository extends JpaRepository<Equipment, Long> {
 
+    boolean existsByProjectId(Long projectId);
+
     @Query(
             value = "SELECT e FROM Equipment e WHERE " +
                     "(:status IS NULL OR e.currentStatus = :status) AND " +

@@ -30,8 +30,9 @@ class ProjectRepositoryIT {
         professor.setEmail("carlos.lima." + System.nanoTime() + "@labtrack.local");
         entityManager.persist(professor);
 
+        String name = "Sensores IoT " + System.nanoTime();
         Project project = new Project();
-        project.setName("Sensores IoT");
+        project.setName(name);
         project.setProfessor(professor);
         entityManager.persist(project);
 
@@ -41,7 +42,7 @@ class ProjectRepositoryIT {
         List<Project> projects = projectRepository.findAllWithProfessor();
 
         Project found = projects.stream()
-                .filter(p -> p.getName().equals("Sensores IoT"))
+                .filter(p -> p.getName().equals(name))
                 .findFirst()
                 .orElseThrow();
         assertThat(found.getProfessor().getName()).isEqualTo("Carlos Lima");
